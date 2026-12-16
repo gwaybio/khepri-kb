@@ -1,0 +1,143 @@
+<p align="center">
+  <img src="docs/logo.png" alt="khepri-kb logo" width="220" />
+</p>
+
+# khepri-kb
+
+**A disease-agnostic agentic AI harness for compiling biomedical primary literature into evidence-graded, Biolink-compatible knowledge graphs.**
+
+Named after **Khepri** — the scarab beetle rolling the sun across the horizon — `khepri-kb` turns a fresh GitHub repository into a complete, self-auditing multi-agent literature curation system in minutes. Every claim is falsifiable, linked to a verbatim source quote, grounded to canonical ontology CURIEs, validated in CI, and deterministically compiled into Neo4j.
+
+`khepri-kb` abstracts and generalizes the agentic harness pioneered in [nf1-swarm](https://github.com/gwaybio/nf1-swarm).
+
+---
+
+## Why Khepri-KB?
+
+Biomedical knowledge for rare and complex diseases lives fragmented across decades of primary literature. Building a high-trust knowledge base with AI agents requires more than prompts — it requires **scientific governance and engineering guardrails**:
+
+- **FETA two-stage pipeline:** Separates literature extraction (`extractor`, verbatim quotes + ECO evidence types) from ontology CURIE grounding (`grounder`, RTX-KG2 / Biolink / OLS4), followed by read-only adversarial verification (`verifier`) and PI-level curation (`curator`).
+- **Git as the source of truth:** Claims live as JSON files in `claims/{pending,accepted,rejected}/`, protected by JSON Schema + YAML governance contracts, per-worktree bot attribution hooks, and `CODEOWNERS` PR gates.
+- **Zero-collision parallelism:** Serialized `flock` worktree pushes and atomic `C####`/`R####` ID counters allow multiple papers to move concurrently without merge conflicts or duplicate IDs.
+- **Living observability out of the box:** Automated GitHub Actions update README KPI stats (including unique triples), generate three live literature figures (timeline CDF with disease milestones, NIH iCite & OpenAlex subfield CDF, 5-year Open Access vs. paywalled coverage), and publish a responsive GitHub Pages site.
+
+---
+
+## Quickstart
+
+### 1. Install `khepri-kb`
+
+```bash
+uv tool install git+https://github.com/gwaybio/khepri-kb.git
+# or add to a project with uv:
+uv add git+https://github.com/gwaybio/khepri-kb.git
+```
+
+### 2. Initialize a new disease knowledge base
+
+Create a `khepri.yaml` (or pass CLI flags directly):
+
+```bash
+khepri init ./tsc-kb \
+  --slug tsc-kb \
+  --disease "Tuberous Sclerosis Complex" \
+  --short-name TSC \
+  --repo myorg/tsc-kb \
+  --pi-name "Jane Doe" \
+  --pi-email "jane@example.org" \
+  --pi-github "janedoe" \
+  --mondo MONDO:0001734 \
+  --genes TSC1 TSC2
+```
+
+### 3. Verify health, configure GitHub labels, and seed your first papers
+
+```bash
+cd tsc-kb
+uv sync --extra dev --extra docs
+uv run khepri doctor
+uv run khepri github-setup
+uv run khepri seed --pmids 8269512 9242607 --dry-run
+```
+
+---
+
+## Declarative Configuration (`khepri.yaml`)
+
+Every scaffolded repository stores its disease scope, milestones, scope-drift terms, and agent roster in a single file (`khepri.yaml`). Generic default role names are used out of the box, and any role can be renamed with a one-line override:
+
+```yaml
+version: 1
+project:
+  slug: tsc-kb
+  github_repo: myorg/tsc-kb
+  pi_name: Jane Doe
+  pi_email: jane@example.org
+  pi_github: janedoe
+disease:
+  name: Tuberous Sclerosis Complex
+  short_name: TSC
+  mondo_id: MONDO:0001734
+  core_genes: [TSC1, TSC2]
+  milestones:
+    - year: 1993
+      label: TSC2 gene cloned
+    - year: 1997
+      label: TSC1 gene cloned
+    - year: 2010
+      label: Everolimus FDA approval
+agents:
+  orchestrator: Orchestrator      # Rename to any persona name, e.g. "Atlas"
+  extractor: Extractor            # e.g. "Scout"
+  grounder: Grounder
+  verifier: Verifier
+  curator: Curator
+  statistician: Statistician
+  graph_builder: Graph Builder
+  infra_engineer: Infra Engineer
+  devops: DevOps
+```
+
+After renaming any agent in `khepri.yaml`, propagate the update across `.hermes/profiles/`, `.hermes/agentic_harness/skills/`, `.agents/`, `claims/schema.json`, `claim_contract.yaml`, and git hooks cleanly without touching existing claims:
+
+```bash
+uv run khepri init . --refresh
+```
+
+---
+
+## Default Agent Roles
+
+| Role | Default Handle | Responsibility |
+|---|---|---|
+| `orchestrator` | `orchestrator` | Issue board routing, workflow coordination, audit & stats |
+| `extractor` | `extractor` | FETA Stage 1: primary literature extraction with verbatim quotes |
+| `grounder` | `grounder` | FETA Stage 2: ontology CURIE grounding (Biolink / RTX-KG2) |
+| `verifier` | `verifier` | Read-only adversarial fact-checking (`supported` / `contradicted` / `unresolved`) |
+| `curator` | `curator` | PI-level curation (`C####` accepted / `R####` rejected) |
+| `statistician` | `statistician` | Independent-DOI confidence & publication-bias scoring |
+| `graph_builder` | `graph-builder` | Deterministic Neo4j graph rebuilds from `claims/accepted/` |
+| `infra_engineer` | `infra-engineer` | Validators, lookup helpers, and seed data |
+| `devops` | `devops` | GitHub Actions, hooks, stats/plots, and GitHub Pages |
+
+---
+
+## CLI Reference
+
+```text
+khepri init <dir>         Scaffold a new disease knowledge base (or --refresh after config edits)
+khepri github-setup       Create standard issue labels on GitHub
+khepri seed               PubMed-verify, deduplicate, and open paper-reading issues
+khepri doctor             Audit config, governance files, profiles, and validator health
+khepri validate           Run JSON Schema, claim contract, rubric, and folder invariant checks
+khepri stats              Refresh README.md KPI table (claims, unique triples, papers)
+khepri plots              Regenerate timeline CDF, iCite/OpenAlex fields CDF, and OA stacked chart
+khepri pages              Build static GitHub Pages site from README.md
+khepri ids                Generate pending hex ID or reserve atomic Neo4j C####/R#### IDs
+khepri queue              list-ready, dedup-check, queue-cited, record-processed, push-worktree, log-run
+khepri build-graph        Deterministically dry-run, check, or apply claims to Neo4j
+```
+
+## License
+
+BSD-3-Clause. See [LICENSE](LICENSE).
