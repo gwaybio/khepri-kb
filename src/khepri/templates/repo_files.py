@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 
 from khepri.config import KhepriConfig
@@ -10,16 +11,15 @@ from khepri.config import KhepriConfig
 def _khepri_dependency(cfg: KhepriConfig) -> str:
     """khepri-kb dependency spec, with the ladybug extra when the repo uses the embedded backend."""
     spec = cfg.project.khepri_spec
-    if cfg.project.graph_backend != "ladybug" or "[" in spec.split("@", 1)[0]:
+    if "ladybug" not in cfg.project.graph_backends or "[" in spec.split("@", 1)[0]:
         return spec
     name, sep, rest = spec.partition(" @")
     return f"{name.strip()}[ladybug]{sep}{rest}" if sep else f"{spec.strip()}[ladybug]"
 
 
 def _graph_link(cfg: KhepriConfig) -> str:
-    if cfg.project.graph_backend == "ladybug":
-        return "LadybugDB (embedded, single-file)"
-    return "[Neo4j](https://neo4j.com/)"
+    names = {"ladybug": "LadybugDB (embedded, single-file)", "neo4j": "[Neo4j](https://neo4j.com/)"}
+    return " and ".join(names[b] for b in cfg.project.graph_backends)
 
 
 def render_pyproject_toml(cfg: KhepriConfig) -> str:
@@ -68,6 +68,8 @@ literature/paywalled_pdfs/
 *.lbug
 *.lbug.*
 claims/.khepri-claim-counters.*
+.khepri/proposed/
+.khepri/backup/
 """
 
 
@@ -156,6 +158,8 @@ def render_readme_md(cfg: KhepriConfig) -> str:
 | 0 | 0 | 0 | 0 | TBD |
 <!-- STATS_END -->
 
+Papers processed is also shown as an approximate share of the PubMed literature for this disease (the NCBI count for `disease.pubmed_query` in `khepri.yaml`, cached in `literature/pubmed_total.json` and refreshed every 30 days).
+
 > **What is a claim vs. a triple?**
 > - A **claim** is a single falsifiable scientific finding extracted from one paper — complete with a verbatim quote, publication date, ECO evidence type, experimental context, and strength grade (`claims/accepted/C####.json`).
 > - A **triple** is a standardized `(subject, predicate, object, polarity)` relationship grounded to canonical ontology CURIEs (e.g., `NCBIGene`, `UniProtKB`, `MONDO`, `HP`, `CHEBI`) so multiple independent claims coalesce onto one traversable knowledge graph edge.
@@ -188,6 +192,25 @@ GitHub issues, isolated git worktrees, and CI validators as a formal engineering
    from `claims/accepted/` so claim JSON files remain the sole source of truth,
    while **{stat.name}** scores publication bias and independent replication.
 
+## Knowledge Graph
+
+### Graph stats
+
+<!-- GRAPH_STATS_START -->
+| 🕸️ Total nodes | 🧪 Biological entities | 🔀 Total edges | 🧭 Typed biological edges | 🔖 Entity links |
+|:--------------:|:----------------------:|:--------------:|:-------------------------:|:---------------:|
+| 0 | 0 | 0 | 0 | 0 |
+<!-- GRAPH_STATS_END -->
+
+- **Nodes** are claims, publications and biological entities; **entities** are the grounded genes, variants, phenotypes, diseases, chemicals, cell types and so on.
+- **Typed biological edges** are the entity-to-entity relationships that claims support; **entity links** connect each claim to the entities it mentions.
+
+![{cfg.project.slug} Biological Entity Network](docs/graph_hairball.png)
+
+![{cfg.project.slug} Knowledge Graph Composition](docs/graph_composition.png)
+
+Computed from the deterministic graph plan (accepted claims plus seeds), so the figures match either graph backend.
+
 ## Agent Roster
 
 All agent roles are configured declaratively in [`khepri.yaml`](khepri.yaml) (and can be renamed at
@@ -205,6 +228,12 @@ automatically regenerates three live corpus figures in `literature/`:
 - `literature/papers_by_year_cdf.png` — Cumulative publication history across time and disease milestones.
 - `literature/papers_by_field_cdf.png` — Two-panel breakdown by NIH iCite translational domain and OpenAlex primary subfield.
 - `literature/papers_by_access_stacked.png` — 5-year Open Access (PMC) vs. paywalled literature coverage.
+
+### Corpus health and scope drift
+
+![{cfg.project.slug} Scope Drift Health Check](docs/scope_drift.png)
+
+Each processed paper is classified as core {cfg.disease.short_name}, overlap, or drift using the `disease.scope_drift` vocabulary in `khepri.yaml`. The figure flags any {cfg.disease.scope_drift.bin_size}-paper window where drift exceeds {cfg.disease.scope_drift.threshold_pct}%.
 
 ## Quickstart
 
@@ -293,113 +322,486 @@ body:
 """
 
 
-def render_workflow_ci() -> str:
-    return """name: CI
+UPDATE_STATS_WORKFLOW_NAME = "Update README stats"
+
+# Paths an `update-stats.yml` run may rewrite; staged only when present.
+STATS_OUTPUT_PATHS = (
+    "README.md",
+    "claims/provenance.csv",
+    "literature/pubmed_total.json",
+    "knowledge-graph/seeds/entity_names.csv",
+    "docs/graph_hairball.png",
+    "docs/graph_composition.png",
+    "docs/scope_drift.png",
+    "literature/papers_by_year_cdf.png",
+    "literature/papers_by_field_cdf.png",
+    "literature/papers_by_access_stacked.png",
+    "literature/paper_access.csv",
+    "literature/paper_fields.csv",
+)
+
+
+def _fill(template: str, **values: str) -> str:
+    """Substitute ``<<key>>`` tokens (workflow YAML is full of ``${{ }}``, so no f-strings)."""
+    for key, value in values.items():
+        template = template.replace(f"<<{key}>>", value)
+    left = re.search(r"<<[a-z_]+>>", template)
+    if left:
+        raise ValueError(f"unfilled template token {left.group(0)}")
+    return template
+
+
+def _backends(cfg: KhepriConfig | None) -> list[str]:
+    return list(cfg.project.graph_backends) if cfg is not None else ["neo4j"]
+
+
+_NEO4J_START_STEPS = """      - name: Neo4j password (repository secret, else an ephemeral one for this throwaway container)
+        env:
+          NEO4J_PASSWORD_SECRET: ${{ secrets.NEO4J_PASSWORD }}
+        run: |
+          pw="${NEO4J_PASSWORD_SECRET:-}"
+          if [ -z "$pw" ]; then pw="$(openssl rand -hex 16)"; fi
+          echo "::add-mask::$pw"
+          echo "NEO4J_PASSWORD=$pw" >> "$GITHUB_ENV"
+          # .neo4j-version (if present) pins the server version; image tags can't use env in services:.
+          echo "NEO4J_VERSION=$(cat .neo4j-version 2>/dev/null || echo 5)" >> "$GITHUB_ENV"
+
+      - name: Cache Neo4j Docker image
+        uses: actions/cache@v6
+        with:
+          path: /tmp/neo4j-image.tar
+          key: neo4j-${{ env.NEO4J_VERSION }}-community
+
+      - name: Start Neo4j
+        run: |
+          if [ -f /tmp/neo4j-image.tar ]; then
+            docker load -i /tmp/neo4j-image.tar
+          else
+            docker pull "neo4j:${NEO4J_VERSION}-community"
+            docker save "neo4j:${NEO4J_VERSION}-community" -o /tmp/neo4j-image.tar
+          fi
+          docker run -d --name neo4j -p 7687:7687 -p 7474:7474 \\
+            -e NEO4J_AUTH="neo4j/${NEO4J_PASSWORD}" \\
+            "neo4j:${NEO4J_VERSION}-community"
+          echo "Waiting for Neo4j..."
+          for i in $(seq 1 30); do
+            docker exec neo4j cypher-shell -u neo4j -p "$NEO4J_PASSWORD" "RETURN 1" >/dev/null 2>&1 && echo "ready" && break
+            sleep 3
+          done
+"""
+
+_NEO4J_BUILD_STEPS = """      - name: Build the Neo4j graph from claims/accepted (throwaway container)
+        env:
+          KHEPRI_BUILD_LIVE: "1"   # the builder refuses port 7687 without it; this container is a throwaway
+        run: uv run khepri build-graph --backend neo4j --apply --schema --no-close-issues
+
+      - name: Check the Neo4j graph matches a fresh build
+        run: uv run khepri build-graph --backend neo4j --check
+"""
+
+_LADYBUG_BUILD_RUN = """          uv run khepri build-graph --backend ladybug --apply --output "$RUNNER_TEMP/ci.lbug"
+          uv run khepri build-graph --backend ladybug --check --output "$RUNNER_TEMP/ci.lbug"
+          rm -rf "$RUNNER_TEMP"/ci.lbug*
+"""
+
+
+def render_workflow_ci(cfg: KhepriConfig | None = None) -> str:
+    """Path-aware CI: claim-only changes validate only the changed claims; code changes run tests.
+
+    Pushes to main and pull requests are classified by the paths they touch. A claim-only change
+    runs `khepri validate --files <changed claims>` (folder invariants still cover every folder);
+    code, tests, specs, `khepri.yaml` or workflow changes run the full validator, `pytest`, and
+    the schema/spec sanity checks. Graph checks run for the backends listed in `khepri.yaml`.
+    """
+    backends = _backends(cfg)
+    ladybug_step = ""
+    if "ladybug" in backends:
+        ladybug_step = """
+      - name: LadybugDB full-corpus build + determinism check
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          needs.changes.outputs.claims_accepted == 'true' ||
+          needs.changes.outputs.code_or_specs == 'true' ||
+          needs.changes.outputs.graph_or_seeds == 'true'
+        run: |
+""" + _LADYBUG_BUILD_RUN
+    neo4j_job = ""
+    if "neo4j" in backends:
+        neo4j_job = """
+  graph-health:
+    name: Neo4j graph build
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.graph_or_seeds == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-graph-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      NEO4J_URI: bolt://localhost:7687
+
+    steps:
+      - uses: actions/checkout@v7
+
+""" + _NEO4J_START_STEPS + """
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+""" + _NEO4J_BUILD_STEPS
+    return _fill(CI_TEMPLATE, ladybug_step=ladybug_step, neo4j_job=neo4j_job)
+
+
+CI_TEMPLATE = """name: CI
+
+# Path-aware: claim-only changes validate only the changed claim files; code, tests, specs,
+# khepri.yaml or workflow changes run the full validator and the test suite.
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
-  validate:
+  changes:
+    name: Detect changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      claims_any: ${{ steps.filter.outputs.claims_any }}
+      claims_accepted: ${{ steps.filter.outputs.claims_accepted }}
+      code_or_specs: ${{ steps.filter.outputs.code_or_specs }}
+      graph_or_seeds: ${{ steps.filter.outputs.graph_or_seeds }}
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev
-      - name: Validate claims and folder invariants
-        run: uv run khepri validate
-      - name: Run harness tests
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          claims_any=false
+          claims_accepted=false
+          code_or_specs=false
+          graph_or_seeds=false
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || \\
+             [ -z "$BEFORE" ] || \\
+             [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || \\
+             ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            claims_any=true
+            claims_accepted=true
+            code_or_specs=true
+            graph_or_seeds=true
+          else
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              case "$f" in
+                claims/*) claims_any=true ;;
+              esac
+              case "$f" in
+                claims/accepted/*) claims_accepted=true ;;
+              esac
+              case "$f" in
+                scripts/*|tests/*|scientific-governance/*|pyproject.toml|uv.lock|khepri.yaml|.github/workflows/ci.yml|claims/schema.json|AGENTS.md|.agents/*|.hermes/*|.khepri/*)
+                  code_or_specs=true
+                  ;;
+              esac
+              case "$f" in
+                knowledge-graph/*|.neo4j-version)
+                  graph_or_seeds=true
+                  ;;
+              esac
+            done < <(git diff --name-only "$BEFORE" "$AFTER")
+          fi
+
+          echo "claims_any=$claims_any" >> "$GITHUB_OUTPUT"
+          echo "claims_accepted=$claims_accepted" >> "$GITHUB_OUTPUT"
+          echo "code_or_specs=$code_or_specs" >> "$GITHUB_OUTPUT"
+          echo "graph_or_seeds=$graph_or_seeds" >> "$GITHUB_OUTPUT"
+          echo "Changed flags: claims_any=$claims_any claims_accepted=$claims_accepted code_or_specs=$code_or_specs graph_or_seeds=$graph_or_seeds"
+
+  validate:
+    name: Validate claims & schema
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.claims_any == 'true' ||
+      needs.changes.outputs.code_or_specs == 'true' ||
+      needs.changes.outputs.graph_or_seeds == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-validate-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Validate claims (changed claims only, unless code/specs changed)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          CODE_OR_SPECS: ${{ needs.changes.outputs.code_or_specs }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || \\
+             [ "$CODE_OR_SPECS" = "true" ] || \\
+             [ -z "$BEFORE" ] || \\
+             [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || \\
+             ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            uv run khepri validate
+          else
+            mapfile -t changed_claims < <(
+              git diff --name-only --diff-filter=ACMR "$BEFORE" HEAD -- \\
+                'claims/pending/*.json' 'claims/secondary/*.json' 'claims/accepted/*.json' 'claims/rejected/*.json'
+            )
+            if [ "${#changed_claims[@]}" -eq 0 ]; then
+              echo "No added/modified claim JSON files: falling back to a full scan"
+              uv run khepri validate
+            else
+              echo "Validating ${#changed_claims[@]} changed claim file(s)"
+              uv run khepri validate --files "${changed_claims[@]}"
+            fi
+          fi
+
+      - name: Harness and validator tests
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code_or_specs == 'true'
         run: uv run pytest -q
-"""
+
+      - name: Validate YAML specs and claims/schema.json
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code_or_specs == 'true'
+        run: |
+          uv run python - << 'EOF'
+          import json, sys
+          from pathlib import Path
+          import jsonschema, yaml
+          errors = []
+          for f in sorted(Path("scientific-governance/scientific-claim-rules").glob("*.yaml")):
+              try:
+                  yaml.safe_load(f.read_text())
+                  print(f"  OK  {f}")
+              except yaml.YAMLError as e:
+                  errors.append(f"{f}: {e}")
+          try:
+              jsonschema.Draft7Validator.check_schema(json.loads(Path("claims/schema.json").read_text()))
+              print("  OK  claims/schema.json is a valid JSON Schema")
+          except Exception as e:
+              errors.append(f"claims/schema.json: {e}")
+          for e in errors:
+              print(f"FAIL {e}", file=sys.stderr)
+          sys.exit(1 if errors else 0)
+          EOF
+<<ladybug_step>><<neo4j_job>>"""
 
 
-def render_workflow_update_stats() -> str:
-    return """name: Update Stats & Literature Figures
+def render_workflow_update_stats(cfg: KhepriConfig | None = None) -> str:
+    """Nightly README stats, entity names and figures, pushed with a fetch/reset/retry loop."""
+    if cfg is not None:
+        stat = cfg.agent("statistician")
+        git_name = stat.git_name(cfg.project.slug)
+        git_email = stat.git_email(cfg.project.bot_domain)
+        trailer = f'\n              -m "{cfg.coauthor_trailer}"'
+    else:
+        git_name = "github-actions[bot]"
+        git_email = "41898282+github-actions[bot]@users.noreply.github.com"
+        trailer = ""
+    return _fill(
+        UPDATE_STATS_TEMPLATE,
+        name=UPDATE_STATS_WORKFLOW_NAME,
+        git_name=git_name,
+        git_email=git_email,
+        trailer=trailer,
+        paths=" ".join(STATS_OUTPUT_PATHS),
+    )
+
+
+UPDATE_STATS_TEMPLATE = """name: <<name>>
+
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "claims/**"
-      - "literature/processed.md"
   schedule:
-    - cron: "0 6 * * *"
+    - cron: '0 3 * * *'   # 03:00 UTC daily
+  workflow_dispatch:
 
-permissions:
-  contents: write
+concurrency:
+  group: update-stats
+  cancel-in-progress: false
 
 jobs:
-  update:
+  update-stats:
+    name: Recompute stats, entity names and figures
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # push the stats/figures commit to main
+      issues: read      # scope drift reads the paper-reading issues
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra docs
-      - name: Refresh README KPI stats
-        run: uv run khepri stats
-      - name: Regenerate literature figures
-        run: uv run khepri plots
-      - name: Commit updated stats and figures
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra docs
+
+      - name: Update stats and push with retry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if git status --porcelain README.md literature/ | grep -q .; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add README.md literature/
-            git commit -m "chore(stats): refresh README stats and literature figures"
-            git push
+          git config user.name "<<git_name>>"
+          git config user.email "<<git_email>>"
+
+          max_attempts=5
+          for attempt in 1 2 3 4 5; do
+            if [ "$attempt" -gt 1 ]; then
+              git fetch origin main
+              git reset --hard origin/main
+            fi
+
+            uv run khepri refresh-entity-names --apply | tee /tmp/update_stats.out \\
+              || echo "::warning::refresh-entity-names failed transiently; keeping the existing entity_names.csv."
+            uv run khepri stats | tee -a /tmp/update_stats.out
+            uv run --extra docs khepri plots | tee -a /tmp/update_stats.out \\
+              || echo "::warning::khepri plots failed transiently (e.g. an NCBI E-utilities outage); committing the stats update only."
+
+            for p in <<paths>>; do
+              if [ -e "$p" ]; then git add -- "$p"; fi
+            done
+
+            if git diff --cached --quiet; then
+              echo "No changes to commit"
+              break
+            fi
+
+            git commit \\
+              -m "chore(stats): update knowledge base progress $(date -u +%Y-%m-%d)"<<trailer>>
+
+            if git push origin HEAD:main; then
+              break
+            fi
+
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              delay=$((attempt * 2))
+              echo "Push failed on attempt ${attempt}/${max_attempts}; retrying in ${delay}s..."
+              sleep "$delay"
+            else
+              echo "ERROR: failed to push stats update to main after ${max_attempts} attempts" >&2
+              exit 1
+            fi
+          done
+
+          if [ -f /tmp/update_stats.out ]; then
+            {
+              echo "## README stats update"
+              echo ""
+              echo '```text'
+              cat /tmp/update_stats.out
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 """
 
 
-def render_workflow_pages() -> str:
-    return """name: Deploy GitHub Pages
+def render_workflow_pages(cfg: KhepriConfig | None = None) -> str:
+    """GitHub Pages build/deploy; rebuilds after the stats workflow and weekly (fresh hairball GIF)."""
+    return _fill(PAGES_TEMPLATE, stats_name=UPDATE_STATS_WORKFLOW_NAME)
+
+
+PAGES_TEMPLATE = """name: Deploy GitHub Pages
+
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
 
 on:
-  workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - "README.md"
-      - "docs/**"
-      - "literature/*.png"
-      - "site/**"
-      - "khepri.yaml"
+      - 'README.md'
+      - 'docs/**'
+      - 'literature/*.png'
+      - 'site/**'
+      - 'khepri.yaml'
+      - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: ["<<stats_name>>"]
+    types: [completed]
+  schedule:
+    - cron: '0 4 * * 0'   # weekly Sunday 04:00 UTC rebuild (fresh rotating graph GIF)
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 permissions:
   contents: read
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   build:
+    name: Build static site
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync
-      - name: Build static site from README.md
-        run: uv run khepri pages --output _site
-      - uses: actions/upload-pages-artifact@v3
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Build Pages site from README.md
+        run: uv run --extra docs khepri pages --output _site --hairball-3d
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
   deploy:
+    name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
 """
 
 
@@ -601,3 +1003,737 @@ def render_literature_notebook(cfg: KhepriConfig) -> str:
         "nbformat_minor": 5,
     }
     return json.dumps(nb, indent=2) + "\n"
+
+
+def render_workflow_daily_health(cfg: KhepriConfig | None = None) -> str:
+    """Daily full-corpus health check: graph build + check for each backend, full claim validation."""
+    backends = _backends(cfg)
+    graph_steps = ""
+    env = ""
+    if "neo4j" in backends:
+        env = "    env:\n      NEO4J_URI: bolt://localhost:7687\n"
+        graph_steps += "\n" + _NEO4J_BUILD_STEPS
+    if "ladybug" in backends:
+        graph_steps += "\n      - name: LadybugDB full-corpus build + determinism check\n        run: |\n" + _LADYBUG_BUILD_RUN
+    return _fill(
+        DAILY_HEALTH_TEMPLATE,
+        env=env,
+        neo4j_start=("\n" + _NEO4J_START_STEPS) if "neo4j" in backends else "",
+        graph_steps=graph_steps,
+        backends=", ".join(backends),
+    )
+
+
+DAILY_HEALTH_TEMPLATE = """name: Daily Graph Health
+
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
+
+on:
+  schedule:
+    - cron: '0 8 * * *'   # 08:00 UTC daily
+  workflow_dispatch:
+
+jobs:
+  health:
+    name: Knowledge graph health
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+<<env>>
+    steps:
+      - uses: actions/checkout@v7
+<<neo4j_start>>
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+<<graph_steps>>
+      - name: Full claim validation (every folder)
+        id: health
+        if: always()
+        run: |
+          set +e
+          uv run khepri validate 2>&1 | tee /tmp/validation.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          for d in pending secondary accepted rejected; do
+            echo "${d}_count=$(find "claims/$d" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          done
+          echo "validation=$(tail -n 1 /tmp/validation.log | tr -d '|')" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -ne 0 ]; then
+            echo "Claim validation failed (rc=$rc)"
+            exit 1
+          fi
+
+      - name: Post health summary
+        if: always()
+        env:
+          ACCEPTED: ${{ steps.health.outputs.accepted_count }}
+          PENDING: ${{ steps.health.outputs.pending_count }}
+          SECONDARY: ${{ steps.health.outputs.secondary_count }}
+          REJECTED: ${{ steps.health.outputs.rejected_count }}
+          VALIDATION: ${{ steps.health.outputs.validation }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "## Daily Health Check"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| Graph backend(s) | <<backends>> |"
+            echo "| Accepted claims | ${ACCEPTED} |"
+            echo "| Pending claims | ${PENDING} |"
+            echo "| Secondary leads | ${SECONDARY} |"
+            echo "| Rejected claims | ${REJECTED} |"
+            echo "| Claim validation | ${VALIDATION} |"
+            echo "| Run | ${RUN_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
+def render_dependabot() -> str:
+    """Weekly grouped dependency updates: one Python PR and one GitHub Actions PR per week."""
+    return """version: 2
+updates:
+  # Python dependencies: ALL updates in one PR per week, never more
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+    labels: ["infrastructure", "dependencies"]
+    commit-message:
+      prefix: "deps"
+    groups:
+      all-python:
+        patterns: ["*"]
+
+  # GitHub Actions: ALL action updates in one PR per week
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+    labels: ["infrastructure", "dependencies"]
+    commit-message:
+      prefix: "ci"
+    groups:
+      all-actions:
+        patterns: ["*"]
+"""
+
+
+def render_pre_commit_config() -> str:
+    """Pre-commit hooks for human commits (agents run the same checks via `khepri validate`)."""
+    return """# Pre-commit hooks for human commits.
+# Install: uvx pre-commit install   (or `uv run pre-commit install` if pre-commit is in your dev extra)
+# Run manually: uvx pre-commit run --all-files
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-json
+        name: Validate JSON files
+      - id: check-yaml
+        name: Validate YAML files
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+
+  - repo: local
+    hooks:
+      - id: validate-claims
+        name: Validate changed claims
+        entry: uv run khepri validate --files
+        language: system
+        pass_filenames: true
+        files: "^claims/(pending|secondary|accepted|rejected)/.*\\\\.json$"
+
+      - id: validate-claim-schema
+        name: Validate claims/schema.json
+        entry: uv run python -c "import json,jsonschema; jsonschema.Draft7Validator.check_schema(json.loads(open('claims/schema.json').read())); print('schema OK')"
+        language: system
+        pass_filenames: false
+        files: "^claims/schema\\\\.json$"
+
+      - id: check-cypher
+        name: Check Cypher for semicolons in strings
+        entry: uv run python scientific-governance/claim-validation-harness/check_cypher.py
+        language: system
+        pass_filenames: false
+        files: "\\\\.cypher$"
+
+      - id: install-commit-msg-hook
+        name: Install co-author commit-msg hook
+        entry: bash -c 'h="$(cd "$(git rev-parse --git-common-dir)" && pwd)/hooks" && mkdir -p "$h" && cp scripts/enforce_coauthor.sh "$h/commit-msg" && chmod +x "$h/commit-msg"'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+"""
+
+
+# Default PR-Agent models per provider; override with the repository *variables* PR_AGENT_MODEL
+# and PR_AGENT_FALLBACK_MODELS (a JSON list) without editing the generated workflow.
+PR_AGENT_DEFAULT_MODELS = {
+    "gemini": ("gemini/gemini-3.8-flash", '["gemini/gemini-3.5-flash-lite"]'),
+    "anthropic": ("anthropic/claude-sonnet-4-6", '["anthropic/claude-haiku-4-5-20251001"]'),
+}
+
+
+def render_workflow_pr_agent() -> str:
+    """PR review with The-PR-Agent/pr-agent (MIT, BYOK); API keys come only from repository secrets."""
+    gm, gf = PR_AGENT_DEFAULT_MODELS["gemini"]
+    am, af = PR_AGENT_DEFAULT_MODELS["anthropic"]
+    return _fill(PR_AGENT_TEMPLATE, gemini_model=gm, gemini_fallback=gf, anthropic_model=am, anthropic_fallback=af)
+
+
+PR_AGENT_TEMPLATE = """name: PR Agent
+
+# PR review via The-PR-Agent/pr-agent (MIT, BYOK). Configuration: .pr_agent.toml.
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
+#
+# Triggers:
+#   1. Automatic (/review once): pull_request [opened, ready_for_review] for non-draft,
+#      same-repo PRs only. Never on synchronize/push, reopened, drafts, or fork PRs.
+#   2. On-demand comment: a PR comment starting with /review, /improve, /describe or /ask
+#      from an OWNER, MEMBER or COLLABORATOR.
+#   3. On-demand label: applying the `review` label to a same-repo PR runs /review only
+#      (pull_request triggers never fire on issues, so the paper-queue `review` label is unaffected).
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions -> Secrets), set EITHER ONE:
+#   - GEMINI_API_KEY     Google AI Studio key (default model <<gemini_model>>)
+#   - ANTHROPIC_API_KEY  Anthropic Console key (default model <<anthropic_model>>)
+#   If both are set, GEMINI_API_KEY is preferred. GITHUB_TOKEN is provided by Actions.
+# Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   - PR_AGENT_MODEL            override the model, e.g. anthropic/claude-sonnet-4-6
+#   - PR_AGENT_FALLBACK_MODELS  override the fallbacks as a JSON list, e.g. ["anthropic/claude-haiku-4-5-20251001"]
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [opened, ready_for_review, labeled]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  pr_agent:
+    name: PR-Agent review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request &&
+          (
+            github.event.comment.author_association == 'OWNER' ||
+            github.event.comment.author_association == 'MEMBER' ||
+            github.event.comment.author_association == 'COLLABORATOR'
+          ) &&
+          (
+            startsWith(github.event.comment.body, '/review') ||
+            startsWith(github.event.comment.body, '/improve') ||
+            startsWith(github.event.comment.body, '/describe') ||
+            startsWith(github.event.comment.body, '/ask')
+          )
+        ) ||
+        (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (
+            (
+              (github.event.action == 'opened' || github.event.action == 'ready_for_review') &&
+              !github.event.pull_request.draft
+            ) ||
+            (
+              github.event.action == 'labeled' &&
+              github.event.label.name == 'review'
+            )
+          )
+        )
+      )
+
+    steps:
+      - name: Select LLM provider from repository secrets
+        id: provider
+        env:
+          HAS_GEMINI: ${{ secrets.GEMINI_API_KEY != '' }}
+          HAS_ANTHROPIC: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          MODEL_OVERRIDE: ${{ vars.PR_AGENT_MODEL }}
+          FALLBACK_OVERRIDE: ${{ vars.PR_AGENT_FALLBACK_MODELS }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_GEMINI" = "true" ]; then
+            model="<<gemini_model>>"
+            fallback='<<gemini_fallback>>'
+            echo "Using Google AI Studio provider (GEMINI_API_KEY)"
+          elif [ "$HAS_ANTHROPIC" = "true" ]; then
+            model="<<anthropic_model>>"
+            fallback='<<anthropic_fallback>>'
+            echo "Using Anthropic provider (ANTHROPIC_API_KEY)"
+          else
+            echo "::error::Neither GEMINI_API_KEY nor ANTHROPIC_API_KEY is set. Add one in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          if [ -n "${MODEL_OVERRIDE:-}" ]; then model="$MODEL_OVERRIDE"; fi
+          if [ -n "${FALLBACK_OVERRIDE:-}" ]; then fallback="$FALLBACK_OVERRIDE"; fi
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "fallback=$fallback" >> "$GITHUB_OUTPUT"
+          echo "Model: $model (fallbacks: $fallback)"
+
+      - name: Run PR-Agent
+        # Pinned to The-PR-Agent/pr-agent release v0.51.0
+        uses: The-PR-Agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          config.model: ${{ steps.provider.outputs.model }}
+          config.fallback_models: ${{ steps.provider.outputs.fallback }}
+          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_action_config.pr_actions: '["opened", "ready_for_review", "labeled"]'
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "false"
+          github_action_config.auto_improve: "false"
+          github_action_config.handle_push_trigger: "false"
+"""
+
+
+def render_pr_agent_toml(cfg: KhepriConfig) -> str:
+    """`.pr_agent.toml`: reviewer settings plus this repository's khepri invariants."""
+    pi = cfg.project.pi_name
+    return f"""# PR-Agent configuration for {cfg.project.slug} (The-PR-Agent/pr-agent, MIT, BYOK)
+#
+# Model selection lives in .github/workflows/pr-agent.yml, which uses whichever repository secret
+# is configured (GEMINI_API_KEY or ANTHROPIC_API_KEY; the repository variable PR_AGENT_MODEL
+# overrides the model). Never put an API key in this file.
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
+
+[config]
+output_run_details = true
+publish_output_progress = false
+verbosity_level = 0
+
+[github_action_config]
+# Auto-review once when a non-draft, same-repo PR is opened or marked ready for review;
+# never auto-run on push/synchronize, reopened, drafts, or fork PRs.
+# On-demand: labeling a same-repo PR with `review` runs /review only; manual /review,
+# /improve, /describe, and /ask PR comments from OWNER/MEMBER/COLLABORATOR are also supported.
+pr_actions = ["opened", "ready_for_review", "labeled"]
+auto_review = true
+auto_describe = false
+auto_improve = false
+handle_push_trigger = false
+
+[pr_reviewer]
+require_score_review = false
+require_tests_review = true
+require_estimate_effort_to_review = true
+require_security_review = true
+require_can_be_split_review = false
+require_ticket_analysis_review = true
+inline_key_issues = true
+persistent_comment = true
+persistent_finding_state = true
+show_previous_findings_summary = true
+num_max_findings = 6
+min_finding_confidence = 7
+enable_help_text = false
+enable_review_labels_security = false
+enable_review_labels_effort = false
+
+extra_instructions = \"\"\"\\
+Focus on real bugs, security risks, and drift from this repository's invariants. Skip stylistic nitpicks.
+
+Check these {cfg.project.slug} invariants whenever relevant:
+1. Three PR categories (see AGENTS.md and .github/CODEOWNERS):
+   - Category 1 (Agent Harness, PR required, {pi} approves): AGENTS.md, .agents/.
+   - Category 2 (Scientific Governance, PR required, {pi} approves): khepri.yaml, scientific-governance/scientific-claim-rules/, scientific-governance/claim-validation-harness/, scientific-governance/approved-graph-snapshots/, claims/schema.json, DESIGN.md, .github/CODEOWNERS.
+   - Category 3 (Everything else): claims, graph seeds, CI, docs, tests.
+2. Generated files: AGENTS.md, claims/schema.json, claim_contract.yaml, the claim validator, .github/workflows/, .github/ISSUE_TEMPLATE/, scripts/*.sh and this file are rendered by khepri-kb and rewritten by `khepri init --refresh`. Flag hand edits to them: the change belongs upstream in khepri-kb.
+3. Claims: claims/{{pending,secondary,accepted,rejected}}/ JSON files are the only source of truth for the graph; every claim keeps a verbatim source_quote, and only `uv run khepri ids accept|reject` assigns C####/R#### IDs.
+4. Python environment: all repo commands and CI steps use `uv run khepri ...`, `uv run python` or `uv run pytest`, never bare `python3`, private venvs, or `pip install`.
+5. Git worktree and bot identity hygiene: scripts/docs must never instruct agents to edit/pull in the shared checkout, run `git config user.name` or `user.email`, pass `--no-verify`, or force-push to `main`.
+6. No user or agent tagging: generated GitHub comments, workflow YAML comments, and scripts must not emit at-mentions (tagging handles sends email).
+7. Secrets hygiene: `NEO4J_PASSWORD` and API keys only come from environment variables or GitHub secrets, never hardcoded and never given a fallback default value.
+8. Documentation drift: when a PR changes governance rules, schemas, workflows, or push guards, flag human-facing docs (README.md, DESIGN.md, METHODS.md, scientific-governance/README.md) left out of sync.
+\"\"\"
+
+[pr_code_suggestions]
+committable_code_suggestions = false
+extra_instructions = \"\"\"\\
+Only suggest concrete bug fixes, security fixes, or invariant-enforcement improvements.
+Skip formatting/style nitpicks, and never include at-mention handles in suggestions.
+\"\"\"
+
+[pr_description]
+publish_labels = false
+generate_ai_title = false
+add_original_user_description = true
+enable_help_text = false
+enable_help_comment = false
+
+[pr_questions]
+enable_help_text = false
+
+[ignore]
+glob = [
+  "uv.lock",
+  "claims/provenance.csv",
+]
+"""
+
+
+def _claim_types(cfg: KhepriConfig) -> list[str]:
+    from khepri.templates.governance import render_claim_schema
+
+    return list(json.loads(render_claim_schema(cfg))["properties"]["claim_type"]["enum"])
+
+
+_STRENGTH_OPTIONS = (
+    '        - "5 — Definitive (independent replication, or foundational proof accepted as consensus)"\n'
+    '        - "4 — Strong (well-powered clinical study, replicated cohort)"\n'
+    '        - "3 — Moderate (validated preclinical, small clinical)"\n'
+    '        - "2 — Preliminary (single study, case report)"\n'
+    '        - "1 — Speculative (expert opinion, hypothesis)"\n'
+)
+
+
+def render_issue_template_claim(cfg: KhepriConfig) -> str:
+    ext, gnd, ver = cfg.agent("extractor"), cfg.agent("grounder"), cfg.agent("verifier")
+    cur, gb = cfg.agent("curator"), cfg.agent("graph_builder")
+    types = "".join(f"        - {t}\n" for t in _claim_types(cfg))
+    verified = (
+        f'        - label: "Verified — {ver.name} confirmed (if requested)"\n' if cfg.project.include_verifier else ""
+    )
+    return f"""name: "Claim: Lifecycle Tracking"
+description: "Track a single claim from extraction through graph insertion."
+title: "[CLAIM] "
+labels: ["claim", "pending"]
+body:
+  - type: input
+    id: claim_id
+    attributes:
+      label: Claim ID
+      description: "The pending ID (from `uv run khepri ids pending`), or the C#### ID once accepted."
+      placeholder: "e.g. pending_1a2b3c4d or C0042"
+    validations:
+      required: true
+
+  - type: textarea
+    id: claim_text
+    attributes:
+      label: Claim text
+      description: "Declarative, falsifiable statement. Max 500 chars."
+      placeholder: "e.g. Loss of the disease gene increases downstream pathway activity in patient-derived cells"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: claim_type
+    attributes:
+      label: Claim type
+      options:
+{types}    validations:
+      required: true
+
+  - type: dropdown
+    id: evidence_strength
+    attributes:
+      label: Evidence strength
+      options:
+{_STRENGTH_OPTIONS}    validations:
+      required: true
+
+  - type: input
+    id: source
+    attributes:
+      label: Source (PMID or DOI)
+      placeholder: "PMID:12345678 or DOI:10.xxxx/yyyy"
+    validations:
+      required: true
+
+  - type: input
+    id: extracting_agent
+    attributes:
+      label: Extracted by
+      placeholder: "{ext.handle}"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: status
+    attributes:
+      label: Lifecycle status
+      options:
+        - label: "Extracted — JSON in claims/pending/ ({ext.name})"
+        - label: "Grounded — semantic_triple set ({gnd.name})"
+        - label: "Validated — passes `uv run khepri validate`"
+{verified}        - label: "Curated — {cur.name} accepted (C#### assigned)"
+        - label: "In graph — {gb.name} rebuilt the graph"
+"""
+
+
+def render_issue_template_curation(cfg: KhepriConfig) -> str:
+    cur, gb, orch = cfg.agent("curator"), cfg.agent("graph_builder"), cfg.agent("orchestrator")
+    return f"""name: "Curation: {cur.name} Review Session"
+description: "Batch curation request for {cur.name} to review pending claims."
+title: "[{cur.tag}] Curate: "
+labels: ["curation", "{cur.handle}", "pending"]
+body:
+  - type: textarea
+    id: claim_ids
+    attributes:
+      label: Pending claim IDs to review
+      placeholder: "pending_1a2b3c4d, pending_5e6f7a8b"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: "Any background {orch.name} wants {cur.name} to consider"
+      placeholder: "These claims all come from one trial paper. Focus on whether the evidence strength assignments are correct."
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - High — blocking graph insertion
+        - Normal
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "{cur.name} checklist"
+      options:
+        - label: Review each claim JSON in claims/pending/
+        - label: Check evidence_strength against scientific-governance/scientific-claim-rules/evidence_rubric.yaml
+        - label: "Accept: `uv run khepri ids accept <pending_id>` (assigns C####, moves to claims/accepted/), hand off to {gb.name}, close the claim issue"
+        - label: "Reject: `uv run khepri ids reject <pending_id>` records the rejected event with its rejection_class and reason; close with an explanation"
+        - label: Spot-check 1 accepted claim at random for audit
+        - label: Comment on this issue with an accept/reject summary
+"""
+
+
+def render_issue_template_engineering(cfg: KhepriConfig) -> str:
+    eng, orch = cfg.agent("infra_engineer"), cfg.agent("orchestrator")
+    return f"""name: "Engineering: {eng.name}"
+description: "Assign {eng.name} to fix scientific infrastructure: validator, claim tooling, grounding and fetch code, seeds, databases."
+title: "[{eng.tag}] "
+labels: ["engineering", "{eng.handle}", "pending"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Graph build / seeds / Cypher
+        - CI/CD workflows
+        - Graph database
+        - Python tooling (fetcher, extractor, validator)
+        - Testing harness (non-spec code only)
+        - Dependencies / environment
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: "What is broken or needs building? Include error messages, CI run URLs, or file paths."
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnosis
+    attributes:
+      label: "Diagnosis (from {orch.name})"
+      description: "What {orch.name} believes the root cause is. {eng.name} should verify before acting."
+      placeholder: "e.g. the seed loader drops the first statement when a seed file starts with comments. See the failing CI run."
+
+  - type: input
+    id: directed_by
+    attributes:
+      label: Directed by
+      value: "{orch.name}"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "{eng.name} checklist"
+      options:
+        - label: Reproduce the failure locally or confirm via CI logs
+        - label: Fix root cause (not just symptoms)
+        - label: Run affected tests locally (`uv run pytest -q`) before pushing
+        - label: "If touching the agent harness (AGENTS.md, .agents/) or scientific governance (khepri.yaml, scientific-governance/ rules, harness, snapshots, claims/schema.json, .github/CODEOWNERS): open a PR, do NOT push directly to main"
+        - label: "If the file is generated by khepri (`khepri init --refresh` rewrites it): fix it upstream in khepri-kb instead"
+        - label: "Commit with message: fix(<area>): <description>"
+        - label: Comment on this issue with what was changed and why
+        - label: Confirm CI is green after the fix
+"""
+
+
+def render_issue_template_graph_task(cfg: KhepriConfig) -> str:
+    gb, cur = cfg.agent("graph_builder"), cfg.agent("curator")
+    return f"""name: "Graph Task: {gb.name}"
+description: "Graph building, analysis, schema changes, or exploration."
+title: "[{gb.tag}] "
+labels: ["graph", "{gb.handle}", "pending"]
+body:
+  - type: dropdown
+    id: task_type
+    attributes:
+      label: Task type
+      options:
+        - Write claims to graph
+        - Graph analysis (centrality, community, paths)
+        - Schema change (new node label or edge type)
+        - Query development
+        - Migration
+        - Exploration
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      placeholder: "What needs to happen and why"
+    validations:
+      required: true
+
+  - type: textarea
+    id: claim_ids
+    attributes:
+      label: Claim IDs (if writing to graph)
+      placeholder: "C0042, C0043 (must be in claims/accepted/)"
+
+  - type: checkboxes
+    id: schema_change
+    attributes:
+      label: If schema change
+      options:
+        - label: "GitHub issue opened + {cur.name} approved before proceeding"
+        - label: Migration file created in knowledge-graph/migrations/
+        - label: edge_constraints.yaml or node_schemas.yaml updated (governance PR)
+        - label: "Specs approved by {cfg.project.pi_name} or {cur.name}"
+"""
+
+
+def render_issue_template_verification(cfg: KhepriConfig) -> str:
+    ver, orch = cfg.agent("verifier"), cfg.agent("orchestrator")
+    return f"""name: "Verification: {ver.name} Deep-Dive"
+description: "Assign {ver.name} to verify a specific claim against primary sources and raw data."
+title: "[{ver.tag}] Verify: "
+labels: ["verification", "{ver.handle}", "pending"]
+body:
+  - type: input
+    id: claim_id
+    attributes:
+      label: Claim ID
+      placeholder: "e.g. pending_1a2b3c4d or C0042"
+    validations:
+      required: true
+
+  - type: textarea
+    id: claim_text
+    attributes:
+      label: Claim text
+      placeholder: "Paste the claim text from the JSON file"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: current_strength
+    attributes:
+      label: Current evidence strength
+      options:
+        - "5 — Definitive"
+        - "4 — Strong"
+        - "3 — Moderate"
+        - "2 — Preliminary"
+        - "1 — Speculative"
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification_task
+    attributes:
+      label: What to verify
+      placeholder: "e.g. Confirm the reported pathway activation using the raw GEO dataset cited in the paper."
+    validations:
+      required: true
+
+  - type: input
+    id: directed_by
+    attributes:
+      label: Directed by
+      value: "{orch.name}"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "{ver.name} checklist"
+      options:
+        - label: Search the graph for existing corroborating/conflicting claims
+        - label: Pull raw data if available (disease data portals, GEO, DepMap, GitHub)
+        - label: Run computational analysis if applicable
+        - label: Report SUPPORTED / CONTRADICTED / INCONCLUSIVE
+        - label: Comment on this issue with finding + confidence + evidence (read-only audit; no claim edits)
+"""
+
+
+def github_automation_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
+    """(destination, content) for every khepri-owned GitHub automation file (rewritten on --refresh).
+
+    Includes the existing ci/update-stats/pages/paper_read files so the scaffold can take the
+    whole set from here. verification.yml is only emitted when the verifier role is enabled.
+    """
+    wf = ".github/workflows"
+    it = ".github/ISSUE_TEMPLATE"
+    files = [
+        (f"{wf}/ci.yml", render_workflow_ci(cfg)),
+        (f"{wf}/update-stats.yml", render_workflow_update_stats(cfg)),
+        (f"{wf}/pages.yml", render_workflow_pages(cfg)),
+        (f"{wf}/daily-health.yml", render_workflow_daily_health(cfg)),
+        (f"{wf}/pr-agent.yml", render_workflow_pr_agent()),
+        (f"{wf}/cited-pmids.yml", render_workflow_cited_pmids()),
+        (f"{wf}/biolink-mappings.yml", render_workflow_biolink()),
+        (".github/dependabot.yml", render_dependabot()),
+        (".pre-commit-config.yaml", render_pre_commit_config()),
+        (".pr_agent.toml", render_pr_agent_toml(cfg)),
+        (f"{it}/paper_read.yml", render_issue_template_paper_read(cfg)),
+        (f"{it}/claim.yml", render_issue_template_claim(cfg)),
+        (f"{it}/curation.yml", render_issue_template_curation(cfg)),
+        (f"{it}/engineering.yml", render_issue_template_engineering(cfg)),
+        (f"{it}/graph_task.yml", render_issue_template_graph_task(cfg)),
+    ]
+    if cfg.project.include_verifier:
+        files.append((f"{it}/verification.yml", render_issue_template_verification(cfg)))
+    return files
