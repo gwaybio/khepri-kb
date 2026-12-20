@@ -273,3 +273,14 @@ def test_dependabot_and_pre_commit() -> None:
     assert re.match(hooks["validate-claims"]["files"], "claims/pending/pending_1a2b3c4d.json")
     assert not re.match(hooks["validate-claims"]["files"], "claims/schema.json")
     assert "scripts/enforce_coauthor.sh" in hooks["install-commit-msg-hook"]["entry"]
+
+
+
+def test_pr_agent_without_key_warns_and_skips() -> None:
+    wf = yaml.safe_load(rf.render_workflow_pr_agent())
+    job = wf["jobs"]["pr_agent"]
+    sel = _step(job, "Select LLM provider from repository secrets")["run"]
+    assert "exit 1" not in sel and "::warning" in sel and "khepri-kb#pr-agent-review-setup" in sel
+    assert _step(job, "Run PR-Agent")["if"] == "steps.provider.outputs.enabled == 'true'"
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    assert "## PR-Agent review setup" in readme

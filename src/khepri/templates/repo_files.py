@@ -1210,6 +1210,8 @@ PR_AGENT_TEMPLATE = """name: PR Agent
 #   - GEMINI_API_KEY     Google AI Studio key (default model <<gemini_model>>)
 #   - ANTHROPIC_API_KEY  Anthropic Console key (default model <<anthropic_model>>)
 #   If both are set, GEMINI_API_KEY is preferred. GITHUB_TOKEN is provided by Actions.
+#   With neither set, the job passes with a warning instead of reviewing. Setup guide:
+#   https://github.com/gwaybio/khepri-kb#pr-agent-review-setup
 # Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
 #   - PR_AGENT_MODEL            override the model, e.g. anthropic/claude-sonnet-4-6
 #   - PR_AGENT_FALLBACK_MODELS  override the fallbacks as a JSON list, e.g. ["anthropic/claude-haiku-4-5-20251001"]
@@ -1286,9 +1288,13 @@ jobs:
             fallback='<<anthropic_fallback>>'
             echo "Using Anthropic provider (ANTHROPIC_API_KEY)"
           else
-            echo "::error::Neither GEMINI_API_KEY nor ANTHROPIC_API_KEY is set. Add one in Settings -> Secrets and variables -> Actions."
-            exit 1
+            msg="PR-Agent review skipped: neither GEMINI_API_KEY nor ANTHROPIC_API_KEY is set as a repository secret. Setup: https://github.com/gwaybio/khepri-kb#pr-agent-review-setup"
+            echo "::warning title=PR-Agent not configured::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
           if [ -n "${MODEL_OVERRIDE:-}" ]; then model="$MODEL_OVERRIDE"; fi
           if [ -n "${FALLBACK_OVERRIDE:-}" ]; then fallback="$FALLBACK_OVERRIDE"; fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
@@ -1296,6 +1302,7 @@ jobs:
           echo "Model: $model (fallbacks: $fallback)"
 
       - name: Run PR-Agent
+        if: steps.provider.outputs.enabled == 'true'
         # Pinned to The-PR-Agent/pr-agent release v0.51.0
         uses: The-PR-Agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
         env:
