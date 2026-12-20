@@ -14,6 +14,8 @@ Sources of truth:
 """
 from __future__ import annotations
 
+import sys
+
 import csv
 import json
 import os
@@ -373,8 +375,18 @@ def collect_stats(
         stats["pubmed_total"] = total
         stats["papers_pct_of_pubmed"] = round(100.0 * papers / total, 2) if total else None
     if include_graph and has_graph_inputs(repo_root):
-        g = compute_graph_stats(repo_root)
-        stats["graph"] = {k: g[k] for k in GRAPH_SUMMARY_KEYS}
+        from khepri.core.graph_builder import BuildError
+
+        try:
+            g = compute_graph_stats(repo_root)
+        except BuildError as exc:
+            problems = str(exc).splitlines()
+            print(f"WARNING: graph stats skipped: the graph plan has {len(problems)} problem(s) "
+                  f"(first: {problems[0] if problems else '?'}). Run `khepri build-graph` for the full list.",
+                  file=sys.stderr)
+            stats["graph_error"] = f"{len(problems)} problem(s) in the graph plan"
+        else:
+            stats["graph"] = {k: g[k] for k in GRAPH_SUMMARY_KEYS}
     return stats
 
 

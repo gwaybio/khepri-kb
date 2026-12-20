@@ -457,3 +457,16 @@ def test_refresh_interactive_decisions_show_diff_and_back_up(tmp_path: Path) -> 
     ci.write_text(ci.read_text() + "# again\n")
     plan = plan_refresh(cfg, repo)
     assert not resolve_interactively(plan, lambda _p: "q", lambda _t: None)
+
+
+
+def test_stats_and_plots_survive_an_invalid_graph_plan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from khepri.core.stats import collect_stats
+
+    repo = _init(tmp_path / "r")
+    bad = {"claim_id": "C0001", "status": "accepted", "related_nodes": [{"label": "Gene", "identifier": "NCBIGene:1"}],
+           "source_pmid": "PMID:1", "curation_history": []}
+    (repo / "claims/accepted/C0001.json").write_text(json.dumps(bad))
+    stats = collect_stats(repo, load_config(repo), fetch=False)
+    assert stats["accepted"] == 1 and "graph" not in stats and "problem" in stats["graph_error"]
+    assert "graph stats skipped" in capsys.readouterr().err
