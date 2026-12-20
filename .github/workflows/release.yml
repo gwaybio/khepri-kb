@@ -4,8 +4,11 @@ name: Release to PyPI
 # Uses PyPI trusted publishing (OIDC): no API token is stored in the repository.
 # One-time setup on pypi.org: add a trusted publisher for project `khepri-kb` with
 #   owner gwaybio, repository khepri-kb, workflow release.yml, environment pypi.
-# Release: bump `version` in pyproject.toml and `__version__` in src/khepri/__init__.py,
-# merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+# Release: bump `version` in pyproject.toml and `__version__` in src/khepri/__init__.py, merge,
+# then push an annotated tag whose message is the release description:
+#   git tag -a vX.Y.Z -m "khepri-kb X.Y.Z" -m "<what changed>" && git push origin vX.Y.Z
+# The GitHub release is created from the tag annotation (plus GitHub's generated changelog)
+# with the built distributions attached; nobody writes release notes by hand.
 
 on:
   push:
@@ -60,6 +63,35 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  github-release:
+    name: Create GitHub release from the tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Release notes from the tag annotation + generated changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
+          prev=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" \
+            ${prev:+-f previous_tag_name="$prev"} --jq .body > generated.md || true
+          { cat notes.md; echo; cat generated.md; } > body.md
+          title=$(head -n1 notes.md)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "${title:-$GITHUB_REF_NAME}" \
+            --notes-file <(tail -n +2 body.md)
 
   publish-testpypi:
     name: Publish to TestPyPI
