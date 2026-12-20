@@ -19,7 +19,7 @@
 - Strength 5 requires independent replication (2+ independent studies), not an evidence type.
 - `ECO:0000180` (clinical): strengths 2–5 (Phase 2 single-arm = 3, not 4). `ECO:0000034` (author statement): strengths 1–2. Abstract-only claims: capped at **3**. `evidence_rubric.yaml` is authoritative.
 
-## Claim-only & mutant-specific claims
+## Claim-only & mutant-specific claims (DESIGN.md A7)
 
 `semantic_triple: null` with non-empty `related_nodes` is by design after a `grounded` event for: measured clinical outcomes (PFS, pain, QoL, motor function), summary safety/dose profiles, null statistical findings ("no correlation"), natural-history observations, functional complementation claims, and mutant-specific protein negations where only gene-level CURIEs exist (avoids false contradictions with wild-type claims). {{graph_builder.name}} writes these as `Claim` nodes with `HAS_OBJECT` edges to each `related_nodes` entry.
 

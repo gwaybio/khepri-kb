@@ -23,7 +23,7 @@ MATCH path = (:Gene {id: 'NCBIGene:672'})-[:ENCODES]->(:Protein)-[:INHIBITS|ACTI
 Save new reusable queries under `knowledge-graph/queries/` as `.cypher` files.
 
 ## Claim IDs
-Never hand-assign a `claim_id`: `uv run khepri ids accept` (atomic through APOC) reads the Counter node, which the builder keeps.
+Never hand-assign a `claim_id`: `uv run khepri ids accept` assigns it from a local, flock-guarded counter shared by every worktree (no database involved). The builder still keeps the Counter nodes and raises them to the highest claim and rejection id in the claim folders, so a graph built from the files agrees with the counter.
 
 ## Pitfalls
 1. A node or edge that violates `node_schemas.yaml` or `edge_constraints.yaml` breaks the contract; those files are the contract, not the builder.
