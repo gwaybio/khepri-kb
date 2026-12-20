@@ -2,9 +2,7 @@
 name: {{skill.extractor}}
 description: Use when extracting {{disease_short}} claims from a paper ({{extractor.name}}).
 version: 1.1.0
-metadata:
-  hermes:
-    tags: [{{disease_short}}, claim-extraction, FETA]
+tags: [{{disease_short}}, claim-extraction, FETA]
 ---
 
 # Extract claims ({{extractor.name}})

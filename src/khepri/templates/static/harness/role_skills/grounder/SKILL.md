@@ -2,9 +2,7 @@
 name: {{skill.grounder}}
 description: Use when grounding {{disease_short}} claim entities to CURIEs ({{grounder.name}}).
 version: 1.1.0
-metadata:
-  hermes:
-    tags: [{{disease_short}}, ontology, RTX-KG2, grounding]
+tags: [{{disease_short}}, ontology, RTX-KG2, grounding]
 ---
 
 # Ground claims ({{grounder.name}})

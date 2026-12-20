@@ -36,13 +36,13 @@ Agents never switch branches, pull or edit files in the shared checkout: an edit
 
 Every bot commit has your own identity as author and committer (`<Name> ({{slug}})`, `<handle>@{{bot_domain}}`; set in `.hermes/profiles/<handle>/gitconfig`) and the trailer `{{coauthor_trailer}}`.
 
-Never run `git config user.name` or `user.email`. All worktrees share one `.git/config`, so the last writer wins and your commit is attributed to another agent. `scripts/new_worktree.sh` sets your identity per worktree; fix an existing one with `scripts/new_worktree.sh --identity-only <handle> [worktree-path]`. The commit-msg hook (`scripts/enforce_coauthor.sh`) refuses a wrong identity or a missing trailer. Never use `--no-verify` on a bot commit.
+Never run `git config user.name` or `user.email`. All worktrees share one `.git/config`, so the last writer wins and your commit is attributed to another agent. `scripts/new_worktree.sh` sets your identity per worktree; fix an existing one with `scripts/new_worktree.sh --identity-only <handle> [worktree-path]`. The commit-msg hook (`scripts/enforce_coauthor.sh`) refuses a wrong identity or a missing trailer; when the runtime sets `KHEPRI_AGENT=<handle>` in your environment it also refuses a commit attributed to another agent. Never use `--no-verify` on a bot commit.
 
 ## Skills
 
 Skills live in the repo under `.hermes/agentic_harness/skills/` (layout in its `README.md`), one live copy, no local duplicates. Any agent runtime reads them from there (`.agents/` bridges other runtimes to the same files).
 
-- **Role skills** (`role_skills/<handle>/`) say what your role requires; your soul names yours and you load it first. They are read-only for agents (on Hermes, locked per profile); a change goes through a PR. They are generated from `khepri.yaml` by `khepri init --refresh`. Read another role's skill whenever you need to see how that role works.
+- **Role skills** (`role_skills/<handle>/`) say what your role requires; your soul names yours and you load it first. They are read-only for agents; a change goes through a PR. They are generated from `khepri.yaml` by `khepri init --refresh`. Read another role's skill whenever you need to see how that role works.
 - **Agent skills** (`agent_skills/<handle>/`) are yours: put what you learn that goes beyond the role skill here, and it reaches `main` through a PR. `khepri init --refresh` never touches them.
 
 ## Pull requests
@@ -58,7 +58,7 @@ For a PR, describe what changed and why; the PI dispatches review and approves. 
 ## Issues and messages
 
 - **GitHub issues** are the durable record of a paper or claim: what was done, the IDs, decisions, and questions whose answers belong on the record. Comment on the originating paper issue at each stage. Every comment begins with `[AgentName]`, because bot comments may post under the PI's account. Use the prefixes `STATUS:`, `BLOCKER:` and `QUESTION:`.
-- **Agent messages** (Hermes `message_agent`, or your runtime's dispatch and handoff) are for dispatch, handoffs and quick questions between agents. Agents message {{orchestrator.name}}, who routes. When your stage is done, message {{orchestrator.name}} as well as commenting: say what was done, any blockers, and whether the next stage is ready.
+- **Agent messages** (your agent runtime's dispatch and handoff) are for dispatch, handoffs and quick questions between agents. Agents message {{orchestrator.name}}, who routes. When your stage is done, message {{orchestrator.name}} as well as commenting: say what was done, any blockers, and whether the next stage is ready.
 - **Never tag anyone** in an issue or PR: no `@` handles of agents or people. Tags send email.
 
 ## Neo4j

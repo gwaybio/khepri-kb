@@ -127,10 +127,9 @@ BOT_DOMAIN="{bot_domain}"
 HUMAN_EMAIL="{pi_email}"
 TRAILER="Co-authored-by: {pi_name} <${{HUMAN_EMAIL}}>"
 
-PROFILE=""
-if [[ "${{HERMES_HOME:-}}" =~ /profiles/([A-Za-z0-9_-]+)/?$ ]]; then
-  PROFILE="$(tr '[:upper:]' '[:lower:]' <<<"${{BASH_REMATCH[1]}}")"
-fi
+# The agent runtime sets KHEPRI_AGENT=<handle> in each agent's environment (any runtime can);
+# when set, the commit must be attributed to that agent.
+PROFILE="$(tr '[:upper:]' '[:lower:]' <<<"${{KHEPRI_AGENT:-}}")"
 
 name_of()  {{ sed -E 's/ <.*//' <<<"$1"; }}
 email_of() {{ sed -E 's/^[^<]*<([^>]*)>.*/\\1/' <<<"$1"; }}

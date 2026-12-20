@@ -10,7 +10,7 @@ The graph is a derived view. `uv run khepri build-graph` rebuilds it in full fro
 ## Per-task setup
 - Work as AGENTS.md says (worktree, identity, explicit refspec, `[{{graph_builder.name}}]` comments). Neo4j: `NEO4J_URI` and `NEO4J_PASSWORD` from the environment, no default for either; do not guess the password after an auth failure.
 - **Never push to another agent's branch**, even when asked to address review comments on it. A branch cut from a remote ref inherits it as upstream, so run `git branch --unset-upstream` right after creating the worktree (`scripts/new_worktree.sh {{graph_builder.handle}} <branch>`), push `refs/heads/<mine>:refs/heads/<mine>`, and check `git ls-remote origin <mine>`. For a change to someone else's PR, open your own branch stacked on theirs and tell {{orchestrator.name}}.
-- If {{orchestrator.name}}'s task arrived as a message to you, put the reply in your final answer instead of sending a new message back (Hermes `message_agent`, or your runtime's handoff).
+- If {{orchestrator.name}}'s task arrived as a message to you, put the reply in your final answer instead of sending a new message back.
 
 ## Running the builder
 The module docstring of `khepri.core.graph_builder` is the reference. Flags:

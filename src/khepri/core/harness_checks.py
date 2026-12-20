@@ -9,7 +9,7 @@ Checks what any agent runtime relies on, from the tracked files alone:
 - every repo path or ``references/`` file a skill names in backticks exists (rename/deletion drift);
 - no tracked profile file contains something that looks like a secret.
 
-Runtime-specific live checks (e.g. a Hermes profile's symlinks or skill locks) are out of scope.
+Checks of a specific agent runtime's live configuration are out of scope.
 """
 from __future__ import annotations
 

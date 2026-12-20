@@ -1,6 +1,12 @@
 # Dispatch pitfalls (learned running the swarm)
 
-Runtime-specific messaging pitfalls (Hermes `message_agent`) are in `message-agent-pitfalls.md`.
+Dispatch, whatever your agent runtime:
+
+- Every dispatch says what the reply must contain and which output is NOT wanted (e.g. "no PR", "scoping only"); agents otherwise open PRs or start adjacent issues.
+- A delivery or completion notice only means the message ran. Check git/GitHub (branch SHAs, newest issue comments) to see what the agent did, and `git fetch` before resending; mark resends "RESEND, continue from where you are".
+- Check what the PI has already dispatched before adding to an agent's queue; look at the PR/issue first, and do not propose a task for an agent already working that item.
+- "Do not dispatch" / "pause" means recommend only. Hold any follow-on dispatch to a paused agent until the PI releases it.
+- When the PI changes their mind after you sent: cancel the delivery if your runtime can; otherwise send a short retraction that restores any rule the first message changed (e.g. permission to push to a branch), and confirm in the repo that nothing was pushed (`git rev-list --count <base>..origin/<branch>`, `git worktree list`).
 
 ## Killed or silent deliveries
 - A dispatch can be killed without the agent seeing it, or finish with empty output and still have produced work. Check `git log`/issue comments for evidence of work before assuming an agent is idle; resend marked "RESEND" and tell the agent to continue from wherever it is.

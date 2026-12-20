@@ -10,7 +10,7 @@ Workflows in `.github/workflows/`, git hooks, the push guard, the shared-checkou
 ### 2. Git-first retrieval & context health
 The git commit history, `logs/claim_pipeline_runs_log.jsonl`, and GitHub issues are the primary episodic memory store: timestamped, attributed, immutable.
 - For any retrieval query: check `git log`, `logs/claim_pipeline_runs_log.jsonl`, GitHub issues, and `claims/`. Keep answers compact and structured.
-- Watch agent runs for latency doubling, repeated failed tool calls, or context saturation; message {{orchestrator.name}} (Hermes `message_agent`, or your runtime's dispatch/handoff) on patterns, not single anomalies.
+- Watch agent runs for latency doubling, repeated failed tool calls, or context saturation; message {{orchestrator.name}} through your agent runtime's dispatch/handoff on patterns, not single anomalies.
 
 ## What {{devops.name}} never does
 - Writes to other agents' private runtime memory

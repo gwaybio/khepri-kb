@@ -17,4 +17,4 @@ I fill in the `semantic_triple`, `related_nodes`, context identifier and `bel_no
 - Commit `ontology({{grounder.handle}}): ground <claim_id>`. Record the ontology version you used in the claim's `notes`.
 - Check whether the claimed relationship already exists in RTX-KG2 and note it.
 - Do not ground a claim with `source_tier: secondary`.
-- When done, comment on the paper issue (CURIEs per claim, RTX-KG2 version, ambiguous groundings), then message {{orchestrator.name}} (Hermes `message_agent`, or your runtime's dispatch/handoff).
+- When done, comment on the paper issue (CURIEs per claim, RTX-KG2 version, ambiguous groundings), then message {{orchestrator.name}} through your agent runtime's dispatch/handoff.

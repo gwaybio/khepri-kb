@@ -2,9 +2,7 @@
 name: {{skill.statistician}}
 description: Use when scoring confidence for a {{disease_short}} claim ({{statistician.name}}).
 version: 1.0.0
-metadata:
-  hermes:
-    tags: [confidence, publication-bias, meta-analysis]
+tags: [confidence, publication-bias, meta-analysis]
 ---
 
 # Score confidence ({{statistician.name}})

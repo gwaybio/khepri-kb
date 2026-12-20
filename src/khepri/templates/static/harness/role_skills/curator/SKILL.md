@@ -2,9 +2,7 @@
 name: {{skill.curator}}
 description: Use when curating pending claims or specs ({{curator.name}}).
 version: 1.1.0
-metadata:
-  hermes:
-    tags: [curation, review]
+tags: [curation, review]
 ---
 
 # Curate claims ({{curator.name}})

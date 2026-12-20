@@ -4,16 +4,14 @@ description: Use when orchestrating the {{slug}} agent team.
 version: 2.1.0
 author: {{orchestrator.name}} ({{slug}})
 platforms: [linux]
-metadata:
-  hermes:
-    tags: [{{slug}}, orchestration, multi-agent, github-issues]
+tags: [{{slug}}, orchestration, multi-agent, github-issues]
 ---
 
 # {{slug}} orchestration ({{orchestrator.name}})
 
 Your role skill. Load when routing work, triaging issues, dispatching agents, or reviewing PRs. Shared rules (worktrees, identity, pushing, PR categories, comments, no `@` tagging) live in `AGENTS.md`.
 
-References (load on demand): `references/dispatch-pitfalls.md`, `references/message-agent-pitfalls.md`, `references/paper-queue-lessons.md`, `references/pr-and-git-hygiene.md`, `references/graph-schema-design.md`, `references/graph-design-and-process-lessons.md`, `references/data-warehouse.md`. Harness engineering lives in {{devops.name}}'s skill `{{skill.devops}}`.
+References (load on demand): `references/dispatch-pitfalls.md`, `references/paper-queue-lessons.md`, `references/pr-and-git-hygiene.md`, `references/graph-schema-design.md`, `references/graph-design-and-process-lessons.md`, `references/data-warehouse.md`. Harness engineering lives in {{devops.name}}'s skill `{{skill.devops}}`.
 
 ## Routing
 
@@ -35,7 +33,7 @@ Route immediately when a stage completes cleanly; do not ask {{pi_name}} whether
 | Workflow/hook/CI/harness change needed | Small fix yourself; larger goes to {{devops.name}}. Validator/tooling/grounding/seed/DB bugs go to {{infra_engineer.name}} |
 
 - Claims are strictly sequential per claim (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`); papers run concurrently (`scripts/workflows/claim_pipeline.py` for multi-paper runs).
-- Dispatch with a reply expected (Hermes: `message_agent` with `expects_reply=true`; `false` only for pure FYI), one issue per fresh-context agent, and verify live `git log` / `gh issue list` rather than waiting silently. Other runtimes: use native subagents or workflow dispatch.
+- Dispatch with a reply expected (FYI-only messages are the exception), one issue per fresh-context agent, and verify live `git log` / `gh issue list` rather than waiting silently.
 
 ## Paper issues
 

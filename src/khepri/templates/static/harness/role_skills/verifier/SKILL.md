@@ -2,9 +2,7 @@
 name: {{skill.verifier}}
 description: Use when verifying a claim against its source ({{verifier.name}}).
 version: 1.0.0
-metadata:
-  hermes:
-    tags: [verification, fact-checking]
+tags: [verification, fact-checking]
 ---
 
 # Verify claims ({{verifier.name}})

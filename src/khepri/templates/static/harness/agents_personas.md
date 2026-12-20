@@ -34,7 +34,7 @@ When the user asks you to act as one of these agents (e.g., "run as {{extractor.
 
 ## Orchestrating the Swarm ({{orchestrator.name}} in Antigravity)
 
-Durable swarm state lives in git, GitHub issues/PRs, `claims/`, and Neo4j, not inside any runtime, so Antigravity can run {{orchestrator.name}}'s full routing loop (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`) using Antigravity's native dispatch primitives in place of Hermes `message_agent`:
+Durable swarm state lives in git, GitHub issues/PRs, `claims/`, and Neo4j, not inside any runtime, so Antigravity can run {{orchestrator.name}}'s full routing loop (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`) using Antigravity's native dispatch primitives:
 
 - **Interactive team (`/swarm`):** The coordinator runs as `{{orchestrator.handle}}` (read `.hermes/profiles/{{orchestrator.handle}}/SOUL.md` and load `{{skill.orchestrator}}`) and spawns specialists by handle (`{{extractor.handle}}`, `{{grounder.handle}}`, `{{verifier.handle}}`, `{{statistician.handle}}`, `{{curator.handle}}`, `{{graph_builder.handle}}`, `{{infra_engineer.handle}}`, `{{devops.handle}}`).
 - **Lightweight delegation (no `/swarm`):** Acting as `{{orchestrator.handle}}`, use `define_subagent` / `invoke_subagent` and `send_message` to dispatch isolated specialists.
@@ -47,5 +47,5 @@ For every dispatched specialist:
 
 ## Handoffs Across Runtimes
 
-- **Within Antigravity:** Route stage completions back to the Antigravity coordinator (`@coordinator` on the swarm board, `send_message`, or workflow `finish`) rather than calling `message_agent` (which only exists in the Hermes runtime).
-- **Handing back to a live pipeline in another runtime (e.g. Hermes):** There is no automatic bridge between runtimes, and a Hermes orchestrator routes on `message_agent`, not GitHub issue comments. After finishing a standalone stage that expects another runtime's {{orchestrator.name}} to dispatch the next stage, still post the `[AgentName] STATUS:` comment on the GitHub issue AND explicitly tell the user ({{pi_name}}) so that orchestrator can be notified (or continue routing the next stage here).
+- **Within Antigravity:** Route stage completions back to the Antigravity coordinator (`@coordinator` on the swarm board, `send_message`, or workflow `finish`) rather than another runtime's messaging tool.
+- **Handing back to a live pipeline in another runtime:** There is no automatic bridge between runtimes, and an orchestrator in another runtime may route on its own messages rather than GitHub issue comments. After finishing a standalone stage that expects another runtime's {{orchestrator.name}} to dispatch the next stage, still post the `[AgentName] STATUS:` comment on the GitHub issue AND explicitly tell the user ({{pi_name}}) so that orchestrator can be notified (or continue routing the next stage here).

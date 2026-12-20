@@ -1,9 +1,7 @@
 ---
 name: {{skill.infra_engineer}}
 description: Use when committing fixes or editing CI YAML scripts.
-metadata:
-  hermes:
-    tags: [git, github, ci, yaml, commit]
+tags: [git, github, ci, yaml, commit]
 ---
 
 # Git Commit and CI Editing
@@ -19,7 +17,7 @@ Identity, trailer, worktrees, pushing and PR categories are in AGENTS.md. The re
 
 {{infra_engineer.name}} fixes **infrastructure**: CI, tooling, schema mechanics, Python harness code.
 
-**Default rule:** do not touch claim JSON files. Flag broken claims to {{orchestrator.name}} (Hermes `message_agent`, or your runtime's dispatch/handoff) and stop.
+**Default rule:** do not touch claim JSON files. Flag broken claims to {{orchestrator.name}} and stop.
 
 **Exception — {{orchestrator.name}}-directed mechanical fixes** when the correct value is unambiguously determinable from existing claim content without reading the source paper:
 - Setting `rejection_class` on a `rejected` event based on that event's reason text is a mechanical read.
@@ -28,7 +26,7 @@ Identity, trailer, worktrees, pushing and PR categories are in AGENTS.md. The re
 
 Never: change `status`, move claims between directories, or write a rejection reason without an explicit {{orchestrator.name}} directive.
 
-Agent secrets (e.g. a database password) reach tools only through the agent's environment file (on Hermes, the profile's `.env` in `$HERMES_HOME`), not `~/.bashrc`; check by variable NAME only (`printenv NAME`), never print values. Scripts read `os.environ[NAME]` and never fall back to a default password.
+Agent secrets (e.g. a database password) reach tools only through the agent runtime's environment file for that agent, not `~/.bashrc`; check by variable NAME only (`printenv NAME`), never print values. Scripts read `os.environ[NAME]` and never fall back to a default password.
 
 ## Rebasing your own branch onto updated main
 

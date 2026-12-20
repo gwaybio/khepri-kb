@@ -223,7 +223,7 @@ def scaffold_repo(
 
     # Agentic harness: souls, role skills (+ references), skills README, runtime bridges.
     # Role skills are generated and read-only, so they are rebuilt from scratch. Profile dirs may
-    # also hold runtime files (e.g. a Hermes config.yaml), so only generated files are rewritten
+    # also hold runtime files (e.g. an agent runtime's own config), so only generated files are rewritten
     # and a stale handle's dir is removed only when it holds nothing but generated files.
     profiles_dir = root / ".hermes" / "profiles"
     skills_root = root / SKILLS_REL
