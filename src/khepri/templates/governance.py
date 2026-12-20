@@ -175,7 +175,7 @@ def render_claim_schema(cfg: KhepriConfig) -> str:
                 "type": "string",
                 "enum": ["primary", "secondary"],
                 "default": "primary",
-                "description": "primary = original study; secondary = review restating cited_pmids (cannot be accepted).",
+                "description": "primary = original study (claims/pending, accepted, rejected); secondary = review restating cited_pmids (lives in claims/secondary/, excluded from graph and README stats, cannot be accepted).",
             },
             "cited_pmids": {
                 "type": "array",
@@ -681,7 +681,7 @@ edge_properties:
     default: 0
     maintained_by: {stat.handle}
 
-# Qualifiers live here; {gb.name} writes them onto Neo4j edges during deterministic builds.
+# Qualifiers live here; {gb.name} writes them onto graph edges during deterministic builds.
 predicate_mapping:
   ENCODES: "biolink:has_gene_product"
   ACTIVATES:
@@ -815,7 +815,7 @@ under human-owned scientific governance.
 
 1. **Claim files are the source of truth:** Accepted claims live in `claims/accepted/C####.json`,
    pending claims in `claims/pending/pending_<hex>.json`, and rejected claims in
-   `claims/rejected/R####.json`. The Neo4j graph is deterministically rebuilt from these files.
+   `claims/rejected/R####.json`. The knowledge graph is deterministically rebuilt from these files.
 2. **FETA two-stage separation:** Extraction of falsifiable claims with verbatim `source_quote`s
    ({cfg.agent("extractor").name}) is strictly separated from ontology CURIE grounding
    ({cfg.agent("grounder").name}) so ontology lookup noise never contaminates literature reading.
@@ -859,8 +859,8 @@ def render_methods_md(cfg: KhepriConfig) -> str:
    `unresolved_ids`.
 4. **Curation ({cur.name}):** Assigns permanent `C####` (accepted) or `R####` (rejected) IDs and
    enforces scientific governance contracts.
-5. **Deterministic Graph Build ({gb.name}):** Rebuilds Neo4j transactionally from `claims/accepted/`
-   and `knowledge_graph/seeds/` via `khepri build-graph`.
+5. **Deterministic Graph Build ({gb.name}):** Rebuilds the graph (Neo4j or LadybugDB) from `claims/accepted/`
+   and `knowledge-graph/seeds/` via `khepri build-graph`.
 6. **Confidence Scoring ({stat.name}):** Evaluates independent-DOI replication and publication bias
    (PET-PEESE / RoBMA-PSMA) across accumulated evidence.
 """

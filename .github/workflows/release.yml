@@ -1,0 +1,94 @@
+name: Release to PyPI
+
+# Publishes khepri-kb to PyPI when a version tag (vX.Y.Z) is pushed.
+# Uses PyPI trusted publishing (OIDC): no API token is stored in the repository.
+# One-time setup on pypi.org: add a trusted publisher for project `khepri-kb` with
+#   owner gwaybio, repository khepri-kb, workflow release.yml, environment pypi.
+# Release: bump `version` in pyproject.toml and `__version__` in src/khepri/__init__.py,
+# merge, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "testpypi (dry run) or pypi"
+        required: true
+        default: testpypi
+        type: choice
+        options: [testpypi, pypi]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          code=$(grep -m1 '^__version__ = ' src/khepri/__init__.py | cut -d'"' -f2)
+          echo "tag=$tag pyproject=$pkg __version__=$code"
+          test "$tag" = "$pkg" && test "$tag" = "$code"
+      - name: Tests
+        run: |
+          uv sync --extra dev --extra docs --extra ladybug
+          uv run pytest -q
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Check the wheel ships the templates
+        run: |
+          python3 - <<'EOF'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          need = ["khepri/templates/static/harness/AGENTS.md",
+                  "khepri/templates/static/claim-validation-harness/claim_validator.py",
+                  "khepri/templates/static/tests/test_harness_integrity.py",
+                  "khepri/templates/static/workflows/eval_harness.py"]
+          missing = [n for n in need if n not in names]
+          assert not missing, missing
+          print(f"{len(names)} files in wheel; templates present")
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

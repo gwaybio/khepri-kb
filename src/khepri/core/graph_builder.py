@@ -73,7 +73,7 @@ def counter_floor(repo_root: Path) -> dict[str, int]:
     """Highest claim_id (C####+) and rejection_id (R####+) across claim folders."""
     top = {"claim_id": 0, "rejection_id": 0}
     one = re.compile(r"(C|R)(\d{4,})")
-    for sub in ("accepted", "rejected", "pending"):
+    for sub in ("accepted", "rejected", "pending", "secondary"):
         folder = Path(repo_root) / "claims" / sub
         if not folder.is_dir():
             continue
@@ -130,14 +130,14 @@ def load_inputs(repo_root: Path, *, validate: bool = True) -> dict[str, Any]:
             raise BuildError("claim files that do not validate:\n  " + "\n  ".join(bad))
 
     names: dict[str, str] = {}
-    csv_path = root / "knowledge_graph" / "seeds" / "entity_names.csv"
+    csv_path = root / "knowledge-graph" / "seeds" / "entity_names.csv"
     if csv_path.is_file():
         with csv_path.open("r", encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 if (row.get("name") or "").strip():
                     names[row["id"]] = row["name"].strip()
 
-    seeds_dir = root / "knowledge_graph" / "seeds"
+    seeds_dir = root / "knowledge-graph" / "seeds"
     seeds = sorted(seeds_dir.glob("0*.cypher")) if seeds_dir.is_dir() else []
 
     return {
@@ -171,7 +171,10 @@ def make_plan(inp: dict[str, Any]) -> dict[str, Any]:
         t = c.get("semantic_triple")
         links: list[tuple[str, str]] = []
         for r in c["related_nodes"]:
-            label, ident, lt = r["label"], r["identifier"], r["edge_type"]
+            label, ident, lt = r["label"], r["identifier"], r.get("edge_type")
+            if lt is None:
+                errors.append(f"{cid}: related node {ident} has no edge_type (one of {sorted(LINK_TYPES)})")
+                continue
             if label not in entity_labels:
                 errors.append(f"{cid}: related node {ident} has label {label!r}, not an entity label")
             if lt not in LINK_TYPES:
@@ -446,8 +449,14 @@ def run_build_graph(
     check: bool = False,
     schema_only: bool = False,
     user: str = "neo4j",
+    close_issues: bool = True,
+    cfg: Any = None,
 ) -> int:
-    """Execute deterministic build/check/schema workflow against Neo4j."""
+    """Execute deterministic build/check/schema workflow against Neo4j.
+
+    After a live ``--apply`` (port :7687 with ``KHEPRI_BUILD_LIVE=1``) commits, extractor paper issues
+    whose PMIDs were built and have nothing pending are closed (``close_issues=False`` skips it).
+    """
     from neo4j import GraphDatabase
 
     if schema_only and (apply or schema or check):
@@ -473,7 +482,7 @@ def run_build_graph(
         with driver.session() as session:
             if schema_only:
                 before = schema_names(session)
-                for f in sorted((repo_root / "knowledge_graph" / "schema").glob("*.cypher")):
+                for f in sorted((repo_root / "knowledge-graph" / "schema").glob("*.cypher")):
                     for stmt in split_statements(f):
                         session.run(stmt).consume()
                     print(f"schema: {f.name}")
@@ -483,7 +492,7 @@ def run_build_graph(
                 return 0
 
             if apply and schema:
-                for f in sorted((repo_root / "knowledge_graph" / "schema").glob("*.cypher")):
+                for f in sorted((repo_root / "knowledge-graph" / "schema").glob("*.cypher")):
                     for stmt in split_statements(f):
                         session.run(stmt).consume()
 
@@ -513,6 +522,9 @@ def run_build_graph(
                 if apply and all_ok:
                     tx.commit()
                     print("COMMITTED")
+                    live = uri.rstrip("/").endswith(":7687")
+                    if live and close_issues and cfg is not None:
+                        _autoclose_graphed_issues(repo_root, cfg, set(plan["publications"]))
                     return 0
                 tx.rollback()
                 print("ROLLED BACK" + ("" if all_ok else " (check failed)"))
@@ -522,3 +534,17 @@ def run_build_graph(
                 raise
     finally:
         driver.close()
+
+
+def _autoclose_graphed_issues(repo_root: Path, cfg: Any, built_pmids: set[str]) -> None:
+    """Close graphed extractor paper issues; a failure is reported but never fails the committed build."""
+    from khepri.core.issues import close_graphed_issues
+
+    try:
+        res = close_graphed_issues(repo_root, cfg, built_pmids=built_pmids, apply=True)
+    except Exception as exc:  # noqa: BLE001 - the graph is already committed
+        print(f"close-graphed-issues: skipped ({exc})")
+        return
+    print(f"close-graphed-issues: eligible={res['eligible']} closed={res['closed_count']} errors={len(res['errors'])}")
+    for err in res["errors"]:
+        print(f"  ERROR #{err['number']} (PMID:{err['pmid']}): {err['error']}")

@@ -23,11 +23,11 @@ from typing import Any, Callable
 from khepri.config import KhepriConfig
 from khepri.core.lookups import normalize_pmid, verify_pmid
 
-DEFAULT_RUN_LOG_REL = Path("swarm_memory") / "claim_pipeline_runs_log.jsonl"
+DEFAULT_RUN_LOG_REL = Path("logs") / "claim_pipeline_runs_log.jsonl"
 DEFAULT_REMOTE = "origin"
 DEFAULT_TARGET_BRANCH = "main"
 DEFAULT_FETCH_TIMEOUT_SECONDS = 30
-_REMOTE_CLAIM_PATHS = ("claims/pending", "claims/accepted", "claims/rejected")
+_REMOTE_CLAIM_PATHS = ("claims/pending", "claims/secondary", "claims/accepted", "claims/rejected")
 _REMOTE_DEDUP_PATHS = (*_REMOTE_CLAIM_PATHS, "literature/processed.md", "literature/queue.md")
 
 PMID_RE = re.compile(r"\bPMID[:\s]+(\d{5,9})\b", re.IGNORECASE)
@@ -213,7 +213,7 @@ def _collect_git_ref_state(
                 if (
                     len(parts) == 3
                     and parts[0] == "claims"
-                    and parts[1] in ("pending", "accepted", "rejected")
+                    and parts[1] in ("pending", "secondary", "accepted", "rejected")
                     and rel.suffix == ".json"
                 ):
                     pmid = _extract_source_pmid_from_json_bytes(raw)
@@ -235,7 +235,7 @@ def _collect_git_ref_state(
 
 def _collect_local_claim_source_pmids(repo_root: Path) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
-    for folder in ("pending", "accepted", "rejected"):
+    for folder in ("pending", "secondary", "accepted", "rejected"):
         d = repo_root / "claims" / folder
         if not d.is_dir():
             continue
@@ -281,7 +281,7 @@ def fetch_github_issues(
     *,
     state: str = "all",
     label: str | None = None,
-    limit: int = 1000,
+    limit: int = 10000,
     issues_json: Path | None = None,
 ) -> list[dict[str, Any]]:
     if issues_json is not None:
@@ -374,6 +374,7 @@ def _issue_is_oa_ready(issue: dict[str, Any]) -> bool:
         return False
     return (
         "PMC" in body
+        or "UNPAYWALL PDF:" in body
         or "— OA" in title
         or "- OA" in title
         or "FULL TEXT STATUS: READY" in body
@@ -465,6 +466,7 @@ def format_extractor_issue(
     if not authors:
         authors = "Unknown authors"
 
+    unpaywall_pdf_url = meta.get("unpaywall_pdf_url")
     if pmcid:
         access_tag = "OA"
         ft_status = (
@@ -472,6 +474,10 @@ def format_extractor_issue(
             f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/)"
         )
         source = "PubMed / PMC"
+    elif unpaywall_pdf_url:
+        access_tag = "OA"
+        ft_status = f"READY — Unpaywall OA PDF verified (Unpaywall PDF: {unpaywall_pdf_url})"
+        source = "Unpaywall OA PDF"
     else:
         access_tag = "PAYWALLED"
         ft_status = (
@@ -535,6 +541,23 @@ Normal: standard queue
     return issue_title, body, access_tag
 
 
+def _user_agent(cfg: KhepriConfig) -> str:
+    from khepri.core.fetcher import make_user_agent
+
+    return make_user_agent(cfg.project.slug, cfg.project.pi_email)
+
+
+def default_unpaywall_verified_pdf(doi: str, cfg: KhepriConfig) -> str | None:
+    """Resolve a DOI via Unpaywall and return the PDF URL only if it serves `%PDF-` bytes."""
+    from khepri.core.fetcher import lookup_unpaywall_pdf_url, verify_pdf_url
+
+    ua = _user_agent(cfg)
+    pdf_url = lookup_unpaywall_pdf_url(doi, email=cfg.project.pi_email, user_agent=ua)
+    if pdf_url and verify_pdf_url(pdf_url, user_agent=ua):
+        return pdf_url
+    return None
+
+
 def queue_cited_pmids(
     pmids: list[str],
     repo_root: Path,
@@ -546,13 +569,20 @@ def queue_cited_pmids(
     dry_run: bool = False,
     issues: list[dict[str, Any]] | None = None,
     verifier: Callable[[str], dict[str, Any]] | None = None,
+    unpaywall_resolver: Callable[[str], str | None] | None = None,
     sleep_seconds: float = 0.4,
     fetch: bool = True,
 ) -> dict[str, Any]:
-    """Deduplicate, PubMed-verify, and open extractor issues for candidate PMIDs."""
+    """Deduplicate, PubMed-verify, Unpaywall-check, and open extractor issues for candidate PMIDs.
+
+    PMIDs without a PMC copy but with a DOI are checked against Unpaywall; a verified `%PDF-`
+    URL promotes the issue to OA (and lets it through `oa_only`).
+    """
     dedup = dedup_pmids(pmids, repo_root=repo_root, issues=issues, fetch=fetch)
     if verifier is None:
         verifier = lambda p: verify_pmid(p, tool=cfg.project.slug, email=cfg.project.pi_email)
+    if unpaywall_resolver is None:
+        unpaywall_resolver = lambda doi: default_unpaywall_verified_pdf(doi, cfg)
 
     ext = cfg.agent("extractor")
     created: list[dict[str, Any]] = []
@@ -570,7 +600,14 @@ def queue_cited_pmids(
                 {"pmid": pmid, "error": (meta or {}).get("error", "lookup failed")}
             )
             continue
-        if oa_only and not meta.get("pmcid"):
+        if not meta.get("pmcid") and meta.get("doi"):
+            try:
+                upw_url = unpaywall_resolver(meta["doi"])
+            except Exception:
+                upw_url = None
+            if upw_url:
+                meta = {**meta, "unpaywall_pdf_url": upw_url}
+        if oa_only and not (meta.get("pmcid") or meta.get("unpaywall_pdf_url")):
             skipped_non_oa.append(pmid)
             continue
 
@@ -612,6 +649,172 @@ def queue_cited_pmids(
         "created": created,
         "skipped_non_oa": skipped_non_oa,
         "skipped_errors": skipped_errors,
+    }
+
+
+_ISSUE_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')]+)", re.IGNORECASE)
+ESUMMARY_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+
+
+def extract_doi_from_issue(issue: dict[str, Any]) -> str | None:
+    """Return the first DOI found in an extractor issue body, if any."""
+    m = _ISSUE_DOI_RE.search(issue.get("body") or "")
+    return m.group(1).rstrip(".,;:") if m else None
+
+
+def fetch_dois_for_pmids(pmids: list[str], cfg: KhepriConfig, *, timeout: float = 20) -> dict[str, str]:
+    """Batch-resolve DOIs for bare PMIDs via PubMed esummary (best effort; failures are skipped)."""
+    import requests
+
+    out: dict[str, str] = {}
+    for start in range(0, len(pmids), 200):
+        batch = pmids[start : start + 200]
+        try:
+            resp = requests.post(
+                ESUMMARY_URL,
+                data={
+                    "db": "pubmed",
+                    "id": ",".join(batch),
+                    "retmode": "json",
+                    "email": cfg.project.pi_email,
+                    "tool": cfg.project.slug,
+                },
+                headers={"User-Agent": _user_agent(cfg)},
+                timeout=timeout,
+            )
+            if resp.status_code != 200:
+                continue
+            result = resp.json().get("result") or {}
+        except Exception:
+            continue
+        for pid in batch:
+            rec = result.get(pid)
+            if not isinstance(rec, dict):
+                continue
+            for aid in rec.get("articleids") or []:
+                if isinstance(aid, dict) and aid.get("idtype") == "doi" and aid.get("value"):
+                    out[pid] = str(aid["value"]).strip()
+                    break
+    return out
+
+
+def promote_title_to_oa(title: str) -> str:
+    """Rewrite an issue title's trailing PAYWALLED/PUBLISHER-OA tag (or missing tag) to `— OA`."""
+    cleaned = re.sub(
+        r"\s*[—–-]\s*(?:PAYWALLED|PAYWALL|PUBLISHER-OA|PDF-BLOCKED)\s*$",
+        "",
+        title.strip(),
+        flags=re.IGNORECASE,
+    )
+    if re.search(r"[—–-]\s*OA\s*$", cleaned, flags=re.IGNORECASE):
+        return cleaned
+    return f"{cleaned} — OA"
+
+
+def rescue_paywalled_issues(
+    repo_root: Path,
+    cfg: KhepriConfig,
+    issues: list[dict[str, Any]],
+    *,
+    limit: int = 100,
+    apply: bool = False,
+    pace_seconds: float = 1.5,
+    unpaywall_lookup: Callable[[str], str | None] | None = None,
+    pdf_verifier: Callable[[str], bool] | None = None,
+    doi_fetcher: Callable[[list[str]], dict[str, str]] | None = None,
+    fetch: bool = True,
+) -> dict[str, Any]:
+    """Scan open non-OA extractor issues and promote those with a verified Unpaywall PDF to OA.
+
+    Dry run by default. With ``apply=True`` each rescued issue is renamed to `— OA`, gets the
+    `ready` label, and receives a STATUS comment carrying the `Unpaywall PDF:` URL.
+    """
+    from khepri.core.fetcher import lookup_unpaywall_pdf_url, verify_pdf_url
+
+    ua = _user_agent(cfg)
+    if unpaywall_lookup is None:
+        unpaywall_lookup = lambda doi: lookup_unpaywall_pdf_url(
+            doi, email=cfg.project.pi_email, user_agent=ua
+        )
+    if pdf_verifier is None:
+        pdf_verifier = lambda url: verify_pdf_url(url, user_agent=ua)
+    if doi_fetcher is None:
+        doi_fetcher = lambda pmids: fetch_dois_for_pmids(pmids, cfg)
+
+    claim_map, processed_set, _ = _collect_repo_pmid_state(repo_root, fetch=fetch)
+    prefix = f"[{cfg.agent('extractor').tag}]".upper()
+
+    candidates: list[tuple[dict[str, Any], str, str | None]] = []
+    for iss in sorted(issues, key=lambda x: int(x["number"])):
+        if (iss.get("state") or "OPEN").upper() != "OPEN":
+            continue
+        if not (iss.get("title") or "").upper().startswith(prefix):
+            continue
+        if _issue_is_oa_ready(iss):
+            continue
+        pmid = extract_pmid_from_issue(iss)
+        if not pmid or pmid in claim_map or pmid in processed_set:
+            continue
+        candidates.append((iss, pmid, extract_doi_from_issue(iss)))
+        if len(candidates) >= limit:
+            break
+
+    missing = [pmid for _iss, pmid, doi in candidates if not doi]
+    fetched = doi_fetcher(missing) if missing else {}
+
+    orch = cfg.agent("orchestrator")
+    ext = cfg.agent("extractor")
+    rescued: list[dict[str, Any]] = []
+    skipped_no_doi = skipped_not_oa = skipped_non_pdf = 0
+    for iss, pmid, doi in candidates:
+        resolved = doi or fetched.get(pmid)
+        if not resolved:
+            skipped_no_doi += 1
+            continue
+        pdf_url = unpaywall_lookup(resolved)
+        if not pdf_url:
+            skipped_not_oa += 1
+            continue
+        if not pdf_verifier(pdf_url):
+            skipped_non_pdf += 1
+            continue
+        num = int(iss["number"])
+        entry = {
+            "issue_number": num,
+            "pmid": pmid,
+            "doi": resolved,
+            "unpaywall_pdf_url": pdf_url,
+            "new_title": promote_title_to_oa(iss.get("title") or ""),
+            "applied": False,
+        }
+        if apply:
+            subprocess.run(
+                ["gh", "issue", "edit", str(num), "--title", entry["new_title"], "--add-label", "ready"],
+                cwd=repo_root, capture_output=True, text=True, check=True,
+            )
+            comment = (
+                f"[{orch.name}] STATUS: Verified Open Access PDF via Unpaywall (`%PDF-` confirmed).\n\n"
+                f"Unpaywall PDF: {pdf_url}\n\n"
+                f"Promoted issue to `OA` and added `ready` label for {ext.name}."
+            )
+            subprocess.run(
+                ["gh", "issue", "comment", str(num), "--body", comment],
+                cwd=repo_root, capture_output=True, text=True, check=True,
+            )
+            entry["applied"] = True
+            if pace_seconds > 0:
+                time.sleep(pace_seconds)
+        rescued.append(entry)
+
+    return {
+        "scanned": len(candidates),
+        "checked_with_doi": len(candidates) - skipped_no_doi,
+        "rescued_count": len(rescued),
+        "rescued": rescued,
+        "skipped_no_doi": skipped_no_doi,
+        "skipped_not_oa": skipped_not_oa,
+        "skipped_non_pdf": skipped_non_pdf,
+        "dry_run": not apply,
     }
 
 

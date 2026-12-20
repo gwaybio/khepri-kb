@@ -8,19 +8,19 @@ on:
 
 jobs:
   test-core:
-    name: Core tests (no plotting extras)
+    name: Core tests (default ladybug backend, no plotting extras)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev
+      - run: uv sync --extra dev --extra ladybug
       - run: uv run pytest -q
 
   test-full:
-    name: Full tests (with docs/plotting extras)
+    name: Full tests (with docs/plotting and ladybug extras)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev --extra docs
+      - run: uv sync --extra dev --extra docs --extra ladybug
       - run: uv run pytest -q

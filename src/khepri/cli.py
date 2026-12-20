@@ -19,7 +19,9 @@ from khepri.config import (
     load_config,
 )
 from khepri.core.graph_builder import run_build_graph
+from khepri.core.harness_checks import harness_problems
 from khepri.core.ids import generate_pending_id, reserve_claim_id, reserve_rejection_id
+from khepri.core.lookups import search_pmid, verify_pmid
 from khepri.core.pages import build_site
 from khepri.core.plots import generate_all_literature_plots
 from khepri.core.queue import (
@@ -50,8 +52,48 @@ def _cmd_init(ns: argparse.Namespace) -> int:
             print(f"ERROR: --refresh requires an existing {cfg_path}", file=sys.stderr)
             return 1
         cfg = load_config(cfg_path)
-        written = scaffold_repo(cfg, target, refresh=True)
-        print(f"Refreshed {len(written)} harness/governance files in {target}")
+        from khepri.scaffold import RefreshBlocked, plan_refresh, write_proposals
+        from khepri.upgrade import format_plan, resolve_interactively
+
+        plan = plan_refresh(cfg, target, force=ns.force)
+        print(format_plan(plan, verbose=ns.verbose))
+        interactive = not ns.no_input and not ns.dry_run and sys.stdin.isatty() and sys.stdout.isatty()
+        if interactive and plan.decisions:
+            def _ask(prompt: str) -> str:
+                try:
+                    return input(prompt)
+                except EOFError:
+                    return "q"
+
+            if not resolve_interactively(plan, _ask, print):
+                print("Refresh aborted; nothing was written.", file=sys.stderr)
+                return 1
+        if plan.blockers:
+            print(f"Refresh blocked ({len(plan.blockers)} problem(s)); nothing was written. Run it in a terminal "
+                  "to review each file's diff and choose, or pass --force.", file=sys.stderr)
+            return 1
+        if ns.dry_run:
+            print("Dry run: nothing was written.")
+            return 0
+        try:
+            scaffold_repo(cfg, target, refresh=True, force=ns.force, plan=plan)
+        except RefreshBlocked as exc:  # pragma: no cover - plan was checked above
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        changed = sorted({o.rel for o in plan.writes} | set(plan.removals))
+        print(f"\nRefreshed {target}: {len(changed)} file(s) changed"
+              + (f", {len(plan.backups)} backed up to .khepri/backup/" if plan.backups else "") + ":")
+        for rel in changed:
+            print(f"  {'removed ' if rel in plan.removals else ''}{rel}")
+        if plan.drift and ns.propose:
+            proposed = write_proposals(cfg, target, plan.drift)
+            print(f"Wrote {len(proposed)} proposal(s) under .khepri/proposed/; e.g. "
+                  f"`diff -u {plan.drift[0]} .khepri/proposed/{plan.drift[0]}`")
+        if not ns.no_doctor:
+            print("\n== khepri doctor ==")
+            if _cmd_doctor(argparse.Namespace(repo_root=target)) != 0:
+                print("Refresh finished, but `khepri doctor` reported problems (above); fix them before committing.")
+        print("\nNext: review `git diff`, run `uv run pytest -q`, then commit (including .khepri/manifest.json).")
         return 0
 
     if ns.config:
@@ -84,6 +126,7 @@ def _cmd_init(ns: argparse.Namespace) -> int:
                 pi_email=ns.pi_email,
                 pi_github=ns.pi_github,
                 khepri_spec=ns.khepri_spec or ProjectConfig.khepri_spec,
+                graph_backend=ns.graph_backend,
             ),
             disease=DiseaseConfig(
                 name=ns.disease,
@@ -113,6 +156,8 @@ def _cmd_github_setup(ns: argparse.Namespace) -> int:
         ("blocked", "d93f0b", "Blocked pending full text or human review"),
         ("governance", "b60205", "Scientific governance / schema change (PI review required)"),
         ("harness", "006b75", "Agentic harness / workflow change"),
+        ("infrastructure", "c5def5", "CI, tooling and dependency infrastructure"),
+        ("dependencies", "0366d6", "Dependency updates (dependabot)"),
     ]
     for a in cfg.ordered_agents():
         labels.append((a.handle, "2ea885", f"{a.name} ({a.role})"))
@@ -147,7 +192,7 @@ def _cmd_seed(ns: argparse.Namespace) -> int:
     issues = (
         None
         if ns.offline
-        else fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+        else fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
     )
     result = queue_cited_pmids(
         pmids=pmids,
@@ -205,6 +250,29 @@ def _cmd_doctor(ns: argparse.Namespace) -> int:
             )
         )
 
+        hp = harness_problems(root, cfg)
+        checks.append(("agentic harness consistent", not hp, "; ".join(hp[:5]) + (" ..." if len(hp) > 5 else "") if hp else "profiles, identities, role skills, skill paths"))
+
+        from khepri.upgrade import edited_owned_files, load_manifest
+
+        edited = edited_owned_files(root)
+        if edited is None:
+            checks.append(("refresh manifest present", False, "no .khepri/manifest.json; run `khepri init . --refresh`"))
+        else:
+            made_by = load_manifest(root).get("khepri_version", "?")
+            checks.append((
+                "khepri-owned files unedited",
+                not edited,
+                f"{len(edited)} edited (next refresh blocks): " + ", ".join(edited[:5]) if edited
+                else f"manifest from khepri {made_by}",
+            ))
+
+        if "ladybug" in cfg.project.graph_backends:
+            import importlib.util
+
+            has_lb = importlib.util.find_spec("ladybug") is not None
+            checks.append(("ladybug backend installed", has_lb, "ok" if has_lb else "run `uv sync --extra ladybug`"))
+
     val = run_repo_validation(root)
     checks.append(("claim validation & folder invariants", val["ok"], f"{val['folder_errors']}"))
 
@@ -222,7 +290,11 @@ def _cmd_doctor(ns: argparse.Namespace) -> int:
 
 def _cmd_validate(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
-    res = run_repo_validation(root)
+    files = [f if f.is_absolute() else (Path.cwd() / f) for f in (ns.files or [])]
+    if ns.files is not None and not files:
+        print("No claim files given; nothing to validate.")
+        return 0
+    res = run_repo_validation(root, files=files or None)
     if res.get("validator_output"):
         print(res["validator_output"])
     for err in res["folder_errors"]:
@@ -232,10 +304,11 @@ def _cmd_validate(ns: argparse.Namespace) -> int:
 
 def _cmd_stats(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
+    cfg = _try_config(root)
     if ns.dry_run:
-        print(json.dumps(collect_stats(root), indent=2))
+        print(json.dumps(collect_stats(root, cfg, fetch=not ns.no_fetch), indent=2))
         return 0
-    stats = update_readme_stats(root)
+    stats = update_readme_stats(root, cfg, fetch=not ns.no_fetch)
     print(json.dumps(stats, indent=2))
     return 0
 
@@ -243,8 +316,14 @@ def _cmd_stats(ns: argparse.Namespace) -> int:
 def _cmd_plots(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
     cfg = load_config(root)
-    summary = generate_all_literature_plots(root, cfg, fetch_missing=not ns.no_fetch)
+    summary = generate_all_literature_plots(
+        root, cfg, fetch_missing=not ns.no_fetch, graph=not ns.no_graph,
+        scope_drift=not ns.no_scope_drift, scope_drift_git_ref=ns.git_ref,
+    )
     print(json.dumps(summary, indent=2))
+    err = (summary.get("scope_drift") or {}).get("error") if isinstance(summary.get("scope_drift"), dict) else None
+    if err:
+        print(f"::warning::scope-drift figure not updated: {err}")
     return 0
 
 
@@ -252,24 +331,32 @@ def _cmd_pages(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
     cfg = load_config(root)
     out_dir = ns.output.resolve() if ns.output else (root / "_site")
-    index_path = build_site(root, cfg, output_dir=out_dir)
+    index_path = build_site(root, cfg, output_dir=out_dir, hairball_gif=ns.hairball_gif,
+                            render_hairball_gif=ns.hairball_3d)
     print(f"Built GitHub Pages site -> {index_path}")
     return 0
 
 
 def _cmd_ids(ns: argparse.Namespace) -> int:
-    root = _resolve_root(ns.repo_root)
+    from khepri.core.ids import accept_claim, reject_claim, resurrect_claim
+
     if ns.id_action == "pending":
         print(generate_pending_id())
         return 0
+    root = _resolve_root(ns.repo_root)
     if ns.id_action == "accept":
-        print(reserve_claim_id(root))
-        return 0
-    if ns.id_action == "reject":
-        print(reserve_rejection_id(root))
-        return 0
-    return 2
-
+        print(accept_claim(ns.target, curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    elif ns.id_action == "reject":
+        if not ns.rejection_class:
+            print("ERROR: reject needs --class structural|biological", file=sys.stderr)
+            return 2
+        print(reject_claim(ns.target, rejection_class=ns.rejection_class, reason=ns.reason or "",
+                           curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    elif ns.id_action == "resurrect":
+        print(resurrect_claim(ns.target, reason=ns.reason or "", curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    else:
+        return 2
+    return 0
 
 def _cmd_queue(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
@@ -278,7 +365,7 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
     if ns.queue_cmd == "list-ready":
         ext = cfg.agent("extractor")
         issues = fetch_github_issues(
-            root, state="open", label=ext.handle, limit=500, issues_json=ns.issues_json
+            root, state="open", label=ext.handle, limit=10000, issues_json=ns.issues_json
         )
         res = list_ready_issues(
             root,
@@ -297,14 +384,24 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
         issues = (
             None
             if ns.offline
-            else fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+            else fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
         )
         res = dedup_pmids(ns.pmids, repo_root=root, issues=issues, fetch=not ns.no_fetch)
         print(json.dumps(res, indent=2))
         return 0
 
+    if ns.queue_cmd == "rescue-paywalled":
+        from khepri.core.queue import rescue_paywalled_issues
+
+        issues = fetch_github_issues(root, state="open", label=cfg.agent("extractor").handle, limit=10000,
+                                     issues_json=ns.issues_json)
+        res = rescue_paywalled_issues(root, cfg, issues, limit=ns.limit, apply=ns.apply and not ns.dry_run,
+                                      pace_seconds=ns.pace_seconds, fetch=not ns.no_fetch)
+        print(json.dumps(res, indent=2))
+        return 0
+
     if ns.queue_cmd == "queue-cited":
-        issues = fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+        issues = fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
         res = queue_cited_pmids(
             pmids=ns.pmids,
             repo_root=root,
@@ -373,14 +470,108 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
 def _cmd_build_graph(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
     cfg = load_config(root)
-    return run_build_graph(
-        root,
-        apply=ns.apply,
-        schema=ns.schema,
-        check=ns.check,
-        schema_only=ns.schema_only,
-        user=cfg.project.neo4j_user,
-    )
+    configured = cfg.project.graph_backends
+    if ns.backend == "all":
+        backends = configured
+    elif ns.backend:
+        if ns.backend not in configured:
+            print(f"ERROR: khepri.yaml graph_backend is {cfg.project.graph_backend!r}; --backend {ns.backend} "
+                  "is not configured", file=sys.stderr)
+            return 2
+        backends = [ns.backend]
+    else:
+        backends = [cfg.project.default_build_backend]
+    if "neo4j" not in backends and (ns.schema or ns.schema_only):
+        print("ERROR: --schema/--schema-only apply only to the neo4j backend (add --backend neo4j)", file=sys.stderr)
+        return 2
+    rc = 0
+    for backend in backends:
+        if len(backends) > 1:
+            print(f"== {backend} ==", flush=True)
+        if backend == "ladybug":
+            from khepri.core.ladybug_builder import run_build_ladybug
+
+            code = run_build_ladybug(
+                root, slug=cfg.project.slug, output=ns.output, apply=ns.apply, check=ns.check, fts=ns.fts,
+            )
+        else:
+            code = run_build_graph(
+                root,
+                apply=ns.apply,
+                schema=ns.schema,
+                check=ns.check,
+                schema_only=ns.schema_only,
+                user=cfg.project.neo4j_user,
+                close_issues=not ns.no_close_issues,
+                cfg=cfg,
+            )
+        rc = rc or code
+    return rc
+
+
+def _cmd_verify_paper(ns: argparse.Namespace) -> int:
+    cfg = _try_config(ns.repo_root)
+    kw = {"tool": cfg.project.slug, "email": cfg.project.pi_email} if cfg else {}
+    if ns.pmid:
+        results = [verify_pmid(ns.pmid, **kw)]
+    elif ns.doi:
+        results = search_pmid(f"{ns.doi}[doi]", max_results=1, **kw)
+    elif ns.search:
+        results = search_pmid(ns.search, max_results=ns.max_results, **kw)
+    else:
+        print("ERROR: give a PMID, --doi or --search", file=sys.stderr)
+        return 2
+    print(json.dumps(results, indent=2))
+    return 0 if results and not any("error" in r for r in results) else 1
+
+
+def _cmd_lookup_ids(ns: argparse.Namespace) -> int:
+    from khepri.core import identifiers
+
+    argv = ([ns.field, ns.identifier] if ns.field else []) + (["--claim", str(ns.claim)] if ns.claim else [])
+    root = None
+    try:
+        root = _resolve_root(ns.repo_root)
+    except FileNotFoundError:
+        pass
+    return identifiers.main(argv, repo_root=root)
+
+
+def _cmd_normalize_variant(ns: argparse.Namespace) -> int:
+    from khepri.core import variants
+
+    argv: list[str] = []
+    for flag, val in (("--text", ns.text), ("--reference", ns.reference), ("--claim", ns.claim), ("--gene", ns.gene)):
+        if val:
+            argv += [flag, str(val)]
+    return variants.main(argv)
+
+
+def _cmd_close_graphed_issues(ns: argparse.Namespace) -> int:
+    from khepri.core.issues import close_graphed_issues
+
+    root = _resolve_root(ns.repo_root)
+    res = close_graphed_issues(root, load_config(root), apply=ns.apply)
+    print(json.dumps(res, indent=2))
+    return 1 if res["errors"] else 0
+
+
+def _passthrough(module: str):
+    """Hand the remaining argv to a core module's own ``main`` (it owns its argparse)."""
+
+    def run(ns: argparse.Namespace) -> int:
+        import importlib
+
+        return int(importlib.import_module(module).main(ns.args))
+
+    return run
+
+
+def _try_config(raw: Path | None) -> KhepriConfig | None:
+    try:
+        return load_config(_resolve_root(raw))
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -395,7 +586,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Scaffold a new disease knowledge base repo (or refresh harness files).")
     p_init.add_argument("target_dir", type=Path, help="Destination directory for the disease repository.")
     p_init.add_argument("--config", type=Path, help="Path to an existing khepri.yaml configuration file.")
-    p_init.add_argument("--refresh", action="store_true", help="Regenerate agent profiles/skills/hooks/schema from khepri.yaml without overwriting claims or README.")
+    p_init.add_argument("--refresh", action="store_true", help="Upgrade an existing repo: rewrite khepri-owned files (harness, workflows, validator, scripts, schema, site assets), migrate old layouts, never touch claims or PI-owned files.")
+    p_init.add_argument("--propose", action="store_true", help="with --refresh: write current templates of drifting PI-owned files to .khepri/proposed/")
+    p_init.add_argument("--dry-run", action="store_true", help="with --refresh: print the plan (create/update/keep/remove, warnings) and write nothing")
+    p_init.add_argument("--force", action="store_true", help="with --refresh: replace locally edited khepri-owned files (backed up to .khepri/backup/) and allow downgrades")
+    p_init.add_argument("--verbose", action="store_true", help="with --refresh: list every file, including unchanged ones")
+    p_init.add_argument("--no-input", action="store_true", help="with --refresh: never prompt (default when not in a terminal): edited khepri-owned files block, edited PI-owned files are kept")
+    p_init.add_argument("--no-doctor", action="store_true", help="with --refresh: skip the `khepri doctor` run afterwards")
     p_init.add_argument("--slug", help="Repository slug, e.g. tsc-kb.")
     p_init.add_argument("--disease", help="Full disease name, e.g. 'Tuberous Sclerosis Complex'.")
     p_init.add_argument("--short-name", help="Short disease label, e.g. TSC.")
@@ -409,6 +606,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--genes", nargs="*", help="Core gene symbols.")
     p_init.add_argument("--seed-pmids", nargs="*", help="Initial seed PubMed IDs.")
     p_init.add_argument("--khepri-spec", help="Optional PEP 508 khepri-kb dependency spec for pyproject.toml.")
+    p_init.add_argument("--graph-backend", choices=["ladybug", "neo4j", "both"], default="ladybug", help="Graph database backend(s) (default: ladybug).")
     p_init.set_defaults(func=_cmd_init)
 
     # github-setup
@@ -437,29 +635,45 @@ def build_parser() -> argparse.ArgumentParser:
     # validate
     p_val = sub.add_parser("validate", help="Run claim validator and folder invariants.")
     p_val.add_argument("--repo-root", type=Path, default=None)
+    p_val.add_argument("--file", "--files", dest="files", nargs="*", type=Path, default=None,
+                       help="validate only these claim files (folder invariants still cover every folder)")
     p_val.set_defaults(func=_cmd_validate)
 
     # stats
     p_stats = sub.add_parser("stats", help="Refresh README.md KPI stats block (claims, unique triples, papers).")
     p_stats.add_argument("--repo-root", type=Path, default=None)
     p_stats.add_argument("--dry-run", action="store_true")
+    p_stats.add_argument("--no-fetch", action="store_true", help="skip the NCBI PubMed count (use the cache)")
     p_stats.set_defaults(func=_cmd_stats)
 
     # plots
     p_plots = sub.add_parser("plots", help="Regenerate literature CDF, field breakdown, and OA stacked figures.")
     p_plots.add_argument("--repo-root", type=Path, default=None)
     p_plots.add_argument("--no-fetch", action="store_true")
+    p_plots.add_argument("--no-graph", action="store_true", help="skip the graph overview figures")
+    p_plots.add_argument("--no-scope-drift", action="store_true", help="skip the scope-drift figure")
+    p_plots.add_argument("--git-ref", default=None, help="scope drift: read claims/accepted from this git ref")
     p_plots.set_defaults(func=_cmd_plots)
 
     # pages
     p_pages = sub.add_parser("pages", help="Build static GitHub Pages site from README.md.")
     p_pages.add_argument("--repo-root", type=Path, default=None)
     p_pages.add_argument("--output", type=Path, default=None)
+    p_pages.add_argument("--hairball-gif", type=Path, default=None, help="use this rotating graph GIF on the site")
+    p_pages.add_argument("--hairball-3d", action="store_true", help="render the rotating 3D graph GIF (docs extra)")
     p_pages.set_defaults(func=_cmd_pages)
 
     # ids
-    p_ids = sub.add_parser("ids", help="Generate pending hex ID or reserve atomic C#### / R#### IDs.")
-    p_ids.add_argument("id_action", choices=["pending", "accept", "reject"])
+    p_ids = sub.add_parser(
+        "ids",
+        help="pending: new hex ID; accept/reject <pending_id>: assign C####/R#### and move the file; resurrect <R####>.",
+    )
+    p_ids.add_argument("id_action", choices=["pending", "accept", "reject", "resurrect"])
+    p_ids.add_argument("target", nargs="?", help="pending_id (accept/reject) or R#### (resurrect)")
+    p_ids.add_argument("--by", default="curator", help="agent handle (or 'human') recorded in curation_history")
+    p_ids.add_argument("--date", help="event date YYYY-MM-DD (default: today)")
+    p_ids.add_argument("--class", dest="rejection_class", choices=["structural", "biological"])
+    p_ids.add_argument("--reason")
     p_ids.add_argument("--repo-root", type=Path, default=None)
     p_ids.set_defaults(func=_cmd_ids)
 
@@ -491,6 +705,13 @@ def build_parser() -> argparse.ArgumentParser:
     qq.add_argument("--issues-json", type=Path)
     qq.add_argument("--no-fetch", action="store_true")
 
+    qx = qsub.add_parser("rescue-paywalled", help="Find open-access copies (Europe PMC, Unpaywall PDF) for paywalled paper issues; dry run unless --apply.")
+    qx.add_argument("--limit", type=int, default=100)
+    qx.add_argument("--dry-run", action="store_true")
+    qx.add_argument("--apply", action="store_true")
+    qx.add_argument("--pace-seconds", type=float, default=1.5)
+    qx.add_argument("--issues-json", type=Path, default=None)
+    qx.add_argument("--no-fetch", action="store_true")
     qr = qsub.add_parser("record-processed")
     qr.add_argument("--processed-file", type=Path)
     qr.add_argument("--paper", required=True)
@@ -518,20 +739,83 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.set_defaults(func=_cmd_queue)
 
     # build-graph
-    p_bg = sub.add_parser("build-graph", help="Deterministically build or check the Neo4j graph from accepted claims.")
+    p_bg = sub.add_parser("build-graph", help="Deterministically build or check the graph (backend from khepri.yaml: neo4j, ladybug or both).")
     p_bg.add_argument("--repo-root", type=Path, default=None)
     p_bg.add_argument("--apply", action="store_true")
     p_bg.add_argument("--schema", action="store_true")
     p_bg.add_argument("--check", action="store_true")
     p_bg.add_argument("--schema-only", action="store_true")
+    p_bg.add_argument("--no-close-issues", action="store_true", help="with live --apply: do not close graphed paper issues")
+    p_bg.add_argument("--output", type=Path, default=None, help="ladybug backend: .lbug path (default knowledge-graph/<slug>.lbug)")
+    p_bg.add_argument("--fts", action="store_true", help="ladybug backend: build the BM25 full-text index over claim text")
+    p_bg.add_argument("--backend", choices=["ladybug", "neo4j", "all"],
+                      help="default: ladybug when configured, else neo4j; 'all' builds every configured backend")
     p_bg.set_defaults(func=_cmd_build_graph)
+
+    # verify-paper
+    p_vp = sub.add_parser("verify-paper", help="Verify a PMID/DOI against PubMed before queueing or extracting it.")
+    p_vp.add_argument("pmid", nargs="?")
+    p_vp.add_argument("--doi")
+    p_vp.add_argument("--search", help="free-text PubMed query")
+    p_vp.add_argument("--max-results", type=int, default=5)
+    p_vp.add_argument("--repo-root", type=Path, default=None)
+    p_vp.set_defaults(func=_cmd_verify_paper)
+
+    # lookup-ids
+    p_li = sub.add_parser("lookup-ids", help="Resolve a claim's identifiers (taxon, cell line/type, tissue, assay, allele, ECO) and print each label.")
+    p_li.add_argument("field", nargs="?")
+    p_li.add_argument("identifier", nargs="?")
+    p_li.add_argument("--claim", type=Path)
+    p_li.add_argument("--repo-root", type=Path, default=None)
+    p_li.set_defaults(func=_cmd_lookup_ids)
+
+    # normalize-variant
+    p_nv = sub.add_parser("normalize-variant", help="Normalize an HGVS variant to GRCh38 + MANE Select via VariantValidator.")
+    p_nv.add_argument("--text")
+    p_nv.add_argument("--reference")
+    p_nv.add_argument("--claim", type=Path)
+    p_nv.add_argument("--gene")
+    p_nv.set_defaults(func=_cmd_normalize_variant)
+
+    # fetch / clean-text (arguments are parsed by the core modules themselves)
+    p_fe = sub.add_parser("fetch", help="Fetch a paper by PMID or DOI (metadata JSON; full text via PMC, Europe PMC, Unpaywall, local PDF).", add_help=False)
+    p_fe.add_argument("args", nargs=argparse.REMAINDER)
+    p_fe.set_defaults(func=_passthrough(_PASSTHROUGH["fetch"]))
+    p_ct = sub.add_parser("clean-text", help="Convert a PDF or PMC article to markdown (marker-pdf; `uv sync --extra ocr`).", add_help=False)
+    p_ct.add_argument("args", nargs=argparse.REMAINDER)
+    p_ct.set_defaults(func=_passthrough(_PASSTHROUGH["clean-text"]))
+    p_en = sub.add_parser("refresh-entity-names", help="Backfill missing names in knowledge-graph/seeds/entity_names.csv (SRI, Cellosaurus, UniProt, OLS; dry run by default).", add_help=False)
+    p_en.add_argument("args", nargs=argparse.REMAINDER)
+    p_en.set_defaults(func=_passthrough(_PASSTHROUGH["refresh-entity-names"]))
+    p_ev = sub.add_parser("eval-harness", help="A/B behavioural eval of harness text between two git refs (runtime-agnostic; --list to preview).", add_help=False)
+    p_ev.add_argument("args", nargs=argparse.REMAINDER)
+    p_ev.set_defaults(func=_passthrough(_PASSTHROUGH["eval-harness"]))
+
+    # close-graphed-issues
+    p_cg = sub.add_parser("close-graphed-issues", help="Close paper issues whose claims are all accepted and in the graph (dry run by default).")
+    p_cg.add_argument("--apply", action="store_true")
+    p_cg.add_argument("--repo-root", type=Path, default=None)
+    p_cg.set_defaults(func=_cmd_close_graphed_issues)
 
     return parser
 
 
+_PASSTHROUGH = {
+    "fetch": "khepri.core.fetcher",
+    "clean-text": "khepri.core.text_cleaner",
+    "refresh-entity-names": "khepri.core.entity_names",
+    "eval-harness": "khepri.core.eval_harness",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in _PASSTHROUGH:
+        import importlib
+
+        return int(importlib.import_module(_PASSTHROUGH[args[0]]).main(args[1:]))
     parser = build_parser()
-    ns = parser.parse_args(argv)
+    ns = parser.parse_args(args)
     return int(ns.func(ns))
 
 
