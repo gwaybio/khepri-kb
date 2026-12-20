@@ -1,0 +1,62 @@
+{
+  "claim_id": "C0002",
+  "claim_text": "Purified PALB2 binds DNA, physically interacts with RAD51 and stimulates RAD51-mediated D-loop formation in vitro.",
+  "claim_type": "molecular_function",
+  "evidence_strength": 3,
+  "evidence_type": "ECO:0000181",
+  "notes": "Test fixture (khepri claim-validation harness). PALB2=UniProtKB:Q86YC2 (NCBIGene:79728); RAD51=UniProtKB:Q06609 (NCBIGene:5888). ACTIVATES: PALB2 stimulates RAD51 recombinase activity (Protein->Protein).",
+  "source_pmid": "PMID:20871616",
+  "source_doi": "DOI:10.1038/nsmb.1916",
+  "source_title": "Enhancement of RAD51 recombinase activity by the tumor suppressor PALB2",
+  "source_year": 2010,
+  "status": "accepted",
+  "semantic_triple": {
+    "subject": "PALB2",
+    "subject_id": "UniProtKB:Q86YC2",
+    "predicate": "ACTIVATES",
+    "object": "RAD51",
+    "object_id": "UniProtKB:Q06609"
+  },
+  "bel_notation": "p(HGNC:PALB2) -> act(p(HGNC:RAD51))",
+  "supporting_dois": [],
+  "confidence_score": null,
+  "independence_flags": [],
+  "related_nodes": [
+    {
+      "label": "Protein",
+      "identifier": "UniProtKB:Q86YC2",
+      "edge_type": "HAS_SUBJECT"
+    },
+    {
+      "label": "Gene",
+      "identifier": "NCBIGene:79728",
+      "edge_type": "HAS_OBJECT"
+    },
+    {
+      "label": "Protein",
+      "identifier": "UniProtKB:Q06609",
+      "edge_type": "HAS_OBJECT"
+    },
+    {
+      "label": "Gene",
+      "identifier": "NCBIGene:5888",
+      "edge_type": "HAS_OBJECT"
+    }
+  ],
+  "source_quote": "Here we document a new function of PALB2: to enhance RAD51's ability to form the D loop.",
+  "source_date": "2010-09-26",
+  "curation_history": [
+    {
+      "event": "extracted",
+      "date": "2026-11-17",
+      "agent": "extractor"
+    },
+    {
+      "event": "accepted",
+      "date": "2026-11-18",
+      "agent": "curator"
+    }
+  ],
+  "agent_type": "text_mining_agent",
+  "knowledge_level": "observation"
+}
