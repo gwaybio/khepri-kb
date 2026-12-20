@@ -2,15 +2,29 @@
 
 The workflow is in `SKILL.md`; this file holds the detail behind it.
 
+> **OCR extra:** `uv run khepri clean-text` (PDF → markdown) requires `marker-pdf`. Install once with `uv sync --extra ocr`. Its model weights are licensed under datalab.to MODEL_LICENSE (NOT Apache 2.0) — do not redistribute them.
+
+## Fetching papers
+
+```bash
+uv run khepri verify-paper --search "<gene> <disease> <intervention>" --max-results 10   # search PubMed
+uv run khepri fetch 32187458                       # PMID: metadata JSON, tries full text automatically
+uv run khepri fetch 32187458 --output paper.txt    # also save the full text
+uv run khepri fetch 10.1056/NEJMoa1912735          # by DOI (preprint DOIs too)
+uv run khepri clean-text --pmcid PMC<id> --output paper.md   # PMC article or local PDF (--input) to markdown
+```
+
+The JSON says `full_text_source` (`local_pdf`, `pmc`, `europe_pmc_xml`, `unpaywall_pdf`, `biorxiv` or `unavailable`); it looks in `literature/paywalled_pdfs/` first.
+
 ## Full-text availability
 
 | Source | Access | Method |
 |--------|--------|--------|
-| PubMed Central (PMC) | Free for OA papers | NCBI `efetch db=pmc` or Europe PMC `fullTextXML` |
-| bioRxiv / arXiv | Always free | resolve the DOI / arXiv id |
-| Paywalled journals | Abstract only | PubMed `efetch rettype=abstract` |
+| PubMed Central (PMC) | Free for OA papers | Auto via `khepri fetch` (PMC, then Europe PMC `fullTextXML`) |
+| bioRxiv / arXiv | Always free | Auto via `khepri fetch <DOI>` |
+| Paywalled journals | Abstract only | the abstract in the `khepri fetch` metadata |
 
-When full text is unavailable:
+When full text is unavailable (`full_text_source: unavailable`):
 1. Use the abstract (and any methods detail it gives)
 2. Note in claim JSON: `"notes": "Full text unavailable, extracted from abstract"`
 3. Assign evidence_strength conservatively (max 3 from abstract alone)
@@ -31,7 +45,9 @@ If you cannot tell which type a paper is, ask {{orchestrator.name}} before extra
 
 ## What counts as a claim
 
-**Yes:** a declarative, standalone, falsifiable statement with a measured or stated result, e.g. "Drug X reduces tumor volume by ≥20% in pediatric patients with {{disease_short}}" (clinical_outcome) or "Gene-deficient cells show elevated pathway activity compared to controls" (molecular_function).
+**Yes:** a declarative, standalone, falsifiable statement with a measured or stated result:
+- "Drug X reduces tumor volume by ≥20% in pediatric patients with {{disease_short}}" (clinical_outcome, strength 4)
+- "Gene-deficient cells show elevated pathway activity compared to controls" (molecular_function, strength 3)
 
 **No:**
 - "{{disease_short}} is an interesting disease" (not falsifiable)
@@ -51,7 +67,7 @@ If you cannot tell which type a paper is, ask {{orchestrator.name}} before extra
 
 When in doubt, go lower. {{curator.name}} will upgrade if warranted.
 
-## Context fields
+## Context fields (DESIGN.md A5)
 
 The claim records the context in which it was demonstrated. {{extractor.name}} fills the text fields at extraction, **as the paper gives them**; {{grounder.name}} grounds the identifier fields at Stage 2 and {{verifier.name}} checks them at verification.
 
@@ -71,7 +87,14 @@ Fill what you can from the abstract and methods. One value per field and one con
 
 ## source_quote — the paper's own words (REQUIRED)
 
-The validator **enforces** it: a claim extracted on or after the date in `claim_contract.yaml` (`source_quote.required_from`) **fails** if `source_quote` is missing, null or empty.
+The validator **enforces** it: a claim extracted on or after the date in `claim_contract.yaml` (`source_quote.required_from`) **fails** if `source_quote` is missing, null or empty. Older claims only get a `WARN` and are not being backfilled.
+
+```json
+{
+  "claim_text": "<your standalone, falsifiable statement>",
+  "source_quote": "<the sentence copied from the paper, character for character>"
+}
+```
 
 What else the validator checks, and what it cannot:
 - At least 20 characters (at most 1000, from the schema).
@@ -91,4 +114,12 @@ If this fails on text that looks identical, the PDF extraction changed a ligatur
 
 ## source_date — ISO publication date
 
-Populate `source_date` (YYYY-MM-DD, required) from the PubMed record alongside `source_year`; the source is written as `PMID:`. `source_date` enables point-in-time graph queries ("knowledge graph as of 1995"). If PubMed gives only a year with no month/day, `source_year` is sufficient.
+Populate `source_date` (YYYY-MM-DD, required) from the PubMed record alongside `source_year`; the source is written as `PMID:`. Take them from the `khepri fetch <PMID>` metadata JSON:
+
+```
+"source_pmid": "PMID:<pmid>"
+"source_year": <year>          # e.g. 2020
+"source_date": "<pubdate>"     # e.g. "2020-03-11" (pubdate is null if PubMed has no month/day)
+```
+
+`source_date` enables point-in-time graph queries ("knowledge graph as of 1995"). If PubMed returns only a year with no month/day, `pubdate` is null and `source_year` is sufficient.

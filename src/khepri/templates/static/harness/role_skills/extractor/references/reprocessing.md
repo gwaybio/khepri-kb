@@ -10,6 +10,7 @@ Git, worktree, identity and push rules are in AGENTS.md; this file holds only th
 - Consensus/guideline papers: classify each claim as recommendation vs reported data; claims restating cited studies are secondary-source (flag, do not extract as primary); Delphi participation figures are not claims.
 - Do not state logic (either/or) a table does not state; report ambiguity instead.
 - If claim text asserts something only in a lead-in not contiguous with the quote, trim `claim_text` rather than stretch the quote.
+- **Prior-art / design reading recipe:** arXiv HTML through your web-extraction tool (read the saved full text for a truncated middle); arXiv PDF via `curl -L https://arxiv.org/pdf/<id>` + `pdftotext -layout`, then regex the key terms with context; PMC full text via Europe PMC `.../PMC<id>/fullTextXML` with tags stripped. Check each source's domain (e.g. a bitemporal-graph paper may be about IoT, not biomedicine) and each convention that must match our code (cutoff `<` vs `<=`, event time vs ingestion time).
 - Report after each paper: branch, head SHA, CONFIRMED/CORRECTED/UNSUPPORTED/MISSED counts, per-claim table as a `[{{extractor.tag}}] STATUS:` comment on the issue. If messaging {{orchestrator.name}} is refused (e.g. when replying to a message from them), put the report in your final reply instead.
 
 ## Scanned (image-only) PDFs

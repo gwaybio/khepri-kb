@@ -1,0 +1,51 @@
+{
+  "claim_id": "C0001",
+  "claim_text": "BRCA1, cloned positionally on 17q, is expressed in numerous tissues including breast and ovary and encodes a predicted protein of 1863 amino acids with an amino-terminal zinc finger domain.",
+  "claim_type": "molecular_function",
+  "evidence_strength": 3,
+  "evidence_type": "ECO:0007672",
+  "source_pmid": "PMID:7545954",
+  "source_title": "A strong candidate for the breast and ovarian cancer susceptibility gene BRCA1",
+  "source_year": 1994,
+  "status": "accepted",
+  "semantic_triple": {
+    "subject": "BRCA1",
+    "subject_id": "NCBIGene:672",
+    "predicate": "ENCODES",
+    "object": "BRCA1 protein",
+    "object_id": "UniProtKB:P38398"
+  },
+  "bel_notation": "g(HGNC:BRCA1) transcribedTo r(HGNC:BRCA1) translatedTo p(HGNC:BRCA1)",
+  "supporting_dois": [],
+  "confidence_score": null,
+  "independence_flags": [],
+  "notes": "Test fixture (khepri claim-validation harness). Extracted from the abstract; strength capped at 3: predicted ORF from cDNA sequence, no protein assay in this paper. BRCA1 gene=NCBIGene:672 (HGNC:1100); BRCA1 protein=UniProtKB:P38398.",
+  "related_nodes": [
+    {
+      "label": "Gene",
+      "identifier": "NCBIGene:672",
+      "edge_type": "HAS_SUBJECT"
+    },
+    {
+      "label": "Protein",
+      "identifier": "UniProtKB:P38398",
+      "edge_type": "HAS_OBJECT"
+    }
+  ],
+  "source_quote": "The BRCA1 gene is expressed in numerous tissues, including breast and ovary, and encodes a predicted protein of 1863 amino acids.",
+  "source_date": "1994-10-07",
+  "curation_history": [
+    {
+      "event": "extracted",
+      "date": "2026-11-17",
+      "agent": "extractor"
+    },
+    {
+      "event": "accepted",
+      "date": "2026-11-17",
+      "agent": "curator"
+    }
+  ],
+  "agent_type": "text_mining_agent",
+  "knowledge_level": "observation"
+}
