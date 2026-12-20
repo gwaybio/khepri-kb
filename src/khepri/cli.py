@@ -147,7 +147,7 @@ def _cmd_seed(ns: argparse.Namespace) -> int:
     issues = (
         None
         if ns.offline
-        else fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+        else fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
     )
     result = queue_cited_pmids(
         pmids=pmids,
@@ -278,7 +278,7 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
     if ns.queue_cmd == "list-ready":
         ext = cfg.agent("extractor")
         issues = fetch_github_issues(
-            root, state="open", label=ext.handle, limit=500, issues_json=ns.issues_json
+            root, state="open", label=ext.handle, limit=10000, issues_json=ns.issues_json
         )
         res = list_ready_issues(
             root,
@@ -297,14 +297,14 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
         issues = (
             None
             if ns.offline
-            else fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+            else fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
         )
         res = dedup_pmids(ns.pmids, repo_root=root, issues=issues, fetch=not ns.no_fetch)
         print(json.dumps(res, indent=2))
         return 0
 
     if ns.queue_cmd == "queue-cited":
-        issues = fetch_github_issues(root, state="all", limit=1000, issues_json=ns.issues_json)
+        issues = fetch_github_issues(root, state="all", limit=10000, issues_json=ns.issues_json)
         res = queue_cited_pmids(
             pmids=ns.pmids,
             repo_root=root,

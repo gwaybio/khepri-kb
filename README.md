@@ -17,7 +17,7 @@ Named after **Khepri** — the scarab beetle rolling the sun across the horizon 
 Biomedical knowledge for rare and complex diseases lives fragmented across decades of primary literature. Building a high-trust knowledge base with AI agents requires more than prompts — it requires **scientific governance and engineering guardrails**:
 
 - **FETA two-stage pipeline:** Separates literature extraction (`extractor`, verbatim quotes + ECO evidence types) from ontology CURIE grounding (`grounder`, RTX-KG2 / Biolink / OLS4), followed by read-only adversarial verification (`verifier`) and PI-level curation (`curator`).
-- **Git as the source of truth:** Claims live as JSON files in `claims/{pending,accepted,rejected}/`, protected by JSON Schema + YAML governance contracts, per-worktree bot attribution hooks, and `CODEOWNERS` PR gates.
+- **Git as the source of truth:** Claims live as JSON files in `claims/{pending,secondary,accepted,rejected}/` (review-sourced secondary leads are kept apart and excluded from stats), protected by JSON Schema + YAML governance contracts, per-worktree bot attribution hooks, and `CODEOWNERS` PR gates.
 - **Zero-collision parallelism:** Serialized `flock` worktree pushes and atomic `C####`/`R####` ID counters allow multiple papers to move concurrently without merge conflicts or duplicate IDs.
 - **Living observability out of the box:** Automated GitHub Actions update README KPI stats (including unique triples), generate three live literature figures (timeline CDF with disease milestones, NIH iCite & OpenAlex subfield CDF, 5-year Open Access vs. paywalled coverage), and publish a responsive GitHub Pages site.
 
@@ -98,7 +98,7 @@ agents:
   devops: DevOps
 ```
 
-After renaming any agent in `khepri.yaml`, propagate the update across `.hermes/profiles/`, `.hermes/agentic_harness/skills/`, `.agents/`, `claims/schema.json`, `claim_contract.yaml`, and git hooks cleanly without touching existing claims:
+After renaming any agent in `khepri.yaml`, propagate the update across `AGENTS.md`, `.hermes/profiles/`, `.hermes/agentic_harness/skills/role_skills/`, `.agents/`, `claims/schema.json`, `claim_contract.yaml`, the claim-validation harness, harness integrity tests, and git hooks without touching existing claims, agent skills (`agent_skills/`), or `README.md`. The same command upgrades an existing repository to a newer khepri-kb harness (and moves legacy `knowledge_graph/` → `knowledge-graph/`):
 
 ```bash
 uv run khepri init . --refresh

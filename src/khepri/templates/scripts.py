@@ -284,6 +284,7 @@ import uuid
 from pathlib import Path
 
 from khepri.config import load_config
+from khepri.templates.harness import SKILLS_REL, skill_name
 
 REPO = Path.cwd().resolve()
 CFG = load_config(REPO)
@@ -345,6 +346,15 @@ CURATOR_SCHEMA = {{
 }}
 
 
+def brief(a) -> str:
+    # Point a dispatched worker at the shared rules, its soul and its role skill.
+    skill = SKILLS_REL / "role_skills" / a.handle / skill_name(CFG, a.role) / "SKILL.md"
+    return (
+        f"You are {{a.name}} ({{CFG.project.slug}}). Read AGENTS.md, .hermes/profiles/{{a.handle}}/SOUL.md "
+        f"and {{skill}} (load its `references/` only when the skill points you to one)."
+    )
+
+
 def run_single_paper(item: dict) -> dict:
     issue_num = item["issue_number"]
     pmid = item["pmid"]
@@ -354,8 +364,7 @@ def run_single_paper(item: dict) -> dict:
     ext_res = agent(
         role=f"{{EXTRACTOR.name}} (Issue #{{issue_num}})",
         prompt=(
-            f"Act as {{EXTRACTOR.name}} (`.hermes/profiles/{{EXTRACTOR.handle}}/SOUL.md`, "
-            f"role skill `.hermes/agentic_harness/skills/role_skills/{{EXTRACTOR.handle}}/SKILL.md`).\\n"
+            f"{{brief(EXTRACTOR)}}\\n"
             f"Process issue #{{issue_num}} (PMID:{{pmid}}) in an isolated worktree created via "
             f"`scripts/new_worktree.sh {{EXTRACTOR.handle}} {{EXTRACTOR.handle}}/i{{issue_num}} i{{issue_num}}`.\\n"
             f"Validate with `uv run khepri validate`, commit with PI trailer, and return JSON."
@@ -380,7 +389,7 @@ def run_single_paper(item: dict) -> dict:
     gnd_res = agent(
         role=f"{{GROUNDER.name}} (Issue #{{issue_num}})",
         prompt=(
-            f"Act as {{GROUNDER.name}} (`.hermes/profiles/{{GROUNDER.handle}}/SOUL.md`).\\n"
+            f"{{brief(GROUNDER)}}\\n"
             f"Ground pending claims {{ext_res['pending_ids']}} for issue #{{issue_num}} (PMID:{{pmid}}) "
             f"in a new worktree (`scripts/new_worktree.sh {{GROUNDER.handle}} {{GROUNDER.handle}}/i{{issue_num}} i{{issue_num}}`).\\n"
             f"Validate with `uv run khepri validate`, commit with PI trailer, and return JSON."
@@ -404,7 +413,7 @@ def run_single_paper(item: dict) -> dict:
         ver_res = agent(
             role=f"{{VERIFIER.name}} (Issue #{{issue_num}})",
             prompt=(
-                f"Act as {{VERIFIER.name}} (read-only; `.hermes/profiles/{{VERIFIER.handle}}/SOUL.md`).\\n"
+                f"{{brief(VERIFIER)}} You are read-only.\\n"
                 f"Audit grounded claims {{gnd_res['grounded_ids']}} for issue #{{issue_num}} (PMID:{{pmid}}).\\n"
                 f"Partition claim IDs into `supported_ids`, `contradicted_ids`, and `unresolved_ids`."
             ),
@@ -425,7 +434,7 @@ def run_single_paper(item: dict) -> dict:
     cur_res = agent(
         role=f"{{CURATOR.name}} (Issue #{{issue_num}})",
         prompt=(
-            f"Act as {{CURATOR.name}} (`.hermes/profiles/{{CURATOR.handle}}/SOUL.md`).\\n"
+            f"{{brief(CURATOR)}}\\n"
             f"Curate claims {{curate_ids}} for issue #{{issue_num}} (PMID:{{pmid}}) in a new worktree "
             f"(`scripts/new_worktree.sh {{CURATOR.handle}} {{CURATOR.handle}}/i{{issue_num}} i{{issue_num}}`).\\n"
             f"Leave any held IDs ({{held_ids}}) untouched for human review. Validate and commit."

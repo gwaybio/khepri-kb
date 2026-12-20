@@ -73,7 +73,7 @@ def counter_floor(repo_root: Path) -> dict[str, int]:
     """Highest claim_id (C####+) and rejection_id (R####+) across claim folders."""
     top = {"claim_id": 0, "rejection_id": 0}
     one = re.compile(r"(C|R)(\d{4,})")
-    for sub in ("accepted", "rejected", "pending"):
+    for sub in ("accepted", "rejected", "pending", "secondary"):
         folder = Path(repo_root) / "claims" / sub
         if not folder.is_dir():
             continue
@@ -130,14 +130,14 @@ def load_inputs(repo_root: Path, *, validate: bool = True) -> dict[str, Any]:
             raise BuildError("claim files that do not validate:\n  " + "\n  ".join(bad))
 
     names: dict[str, str] = {}
-    csv_path = root / "knowledge_graph" / "seeds" / "entity_names.csv"
+    csv_path = root / "knowledge-graph" / "seeds" / "entity_names.csv"
     if csv_path.is_file():
         with csv_path.open("r", encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 if (row.get("name") or "").strip():
                     names[row["id"]] = row["name"].strip()
 
-    seeds_dir = root / "knowledge_graph" / "seeds"
+    seeds_dir = root / "knowledge-graph" / "seeds"
     seeds = sorted(seeds_dir.glob("0*.cypher")) if seeds_dir.is_dir() else []
 
     return {
@@ -473,7 +473,7 @@ def run_build_graph(
         with driver.session() as session:
             if schema_only:
                 before = schema_names(session)
-                for f in sorted((repo_root / "knowledge_graph" / "schema").glob("*.cypher")):
+                for f in sorted((repo_root / "knowledge-graph" / "schema").glob("*.cypher")):
                     for stmt in split_statements(f):
                         session.run(stmt).consume()
                     print(f"schema: {f.name}")
@@ -483,7 +483,7 @@ def run_build_graph(
                 return 0
 
             if apply and schema:
-                for f in sorted((repo_root / "knowledge_graph" / "schema").glob("*.cypher")):
+                for f in sorted((repo_root / "knowledge-graph" / "schema").glob("*.cypher")):
                     for stmt in split_statements(f):
                         session.run(stmt).consume()
 

@@ -8,47 +8,73 @@ import sys
 from pathlib import Path
 from typing import Any
 
-PENDING_RE = re.compile(r"^pending_[0-9a-f]{8}\.json$")
+PENDING_RE = re.compile(r"^pending_([0-9a-f]{8})\.json$")
 ACCEPTED_RE = re.compile(r"^C\d{4,}\.json$")
 REJECTED_RE = re.compile(r"^R\d{4,}\.json$")
+PENDING_STATUSES = ("pending", "under_verification", "verified")
+
+# folder -> (filename pattern, allowed statuses, required?)
+FOLDER_SPECS = (
+    ("pending", PENDING_RE, PENDING_STATUSES, True),
+    ("secondary", PENDING_RE, PENDING_STATUSES, False),
+    ("accepted", ACCEPTED_RE, ("accepted",), True),
+    ("rejected", REJECTED_RE, ("rejected",), True),
+)
+
+
+def _tier_errors(folder: str, rel: str, data: dict[str, Any]) -> list[str]:
+    tier = data.get("source_tier")
+    if folder == "pending" and tier == "secondary":
+        return [f"{rel}: source_tier is 'secondary'; secondary claims belong in claims/secondary/"]
+    if folder == "secondary" and tier != "secondary":
+        return [f"{rel}: source_tier is {tier!r}, must be 'secondary' in claims/secondary/"]
+    if folder == "accepted" and tier == "secondary":
+        return [f"{rel}: a secondary claim cannot be accepted"]
+    return []
 
 
 def check_claim_folders(repo_root: Path) -> tuple[bool, list[str], dict[str, int]]:
-    """Verify cross-folder invariants across claims/{pending,accepted,rejected}."""
+    """Verify cross-folder invariants across claims/{pending,secondary,accepted,rejected}.
+
+    claims/secondary/ holds review-sourced secondary leads (``source_tier: secondary``); it is
+    optional so repositories scaffolded before it existed still validate.
+    """
     errors: list[str] = []
-    counts = {"pending": 0, "accepted": 0, "rejected": 0}
+    counts = {folder: 0 for folder, *_ in FOLDER_SPECS}
     seen_ids: dict[str, str] = {}
 
-    specs = (
-        ("pending", PENDING_RE, "pending"),
-        ("accepted", ACCEPTED_RE, "accepted"),
-        ("rejected", REJECTED_RE, "rejected"),
-    )
-    for folder, pat, expected_status in specs:
+    for folder, pat, statuses, required in FOLDER_SPECS:
         d = repo_root / "claims" / folder
         if not d.is_dir():
-            errors.append(f"Missing folder: claims/{folder}")
+            if required:
+                errors.append(f"Missing folder: claims/{folder}")
             continue
         for f in sorted(d.glob("*.json")):
             counts[folder] += 1
-            if not pat.match(f.name):
-                errors.append(f"claims/{folder}/{f.name}: filename violates naming convention")
+            rel = f"claims/{folder}/{f.name}"
+            m = pat.match(f.name)
+            if not m:
+                errors.append(f"{rel}: filename violates naming convention")
             try:
                 data = json.loads(f.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
-                errors.append(f"claims/{folder}/{f.name}: invalid JSON ({exc})")
+                errors.append(f"{rel}: invalid JSON ({exc})")
                 continue
-            if data.get("status") != expected_status:
-                errors.append(
-                    f"claims/{folder}/{f.name}: status={data.get('status')!r} != {expected_status!r}"
-                )
+            if data.get("status") not in statuses:
+                errors.append(f"{rel}: status={data.get('status')!r} not in {list(statuses)}")
+            if folder in ("pending", "secondary"):
+                if data.get("claim_id") is not None:
+                    errors.append(f"{rel}: claim_id must be null before curation")
+                if m and data.get("pending_id") != m.group(1):
+                    errors.append(f"{rel}: pending_id {data.get('pending_id')!r} does not match the file name")
+            errors.extend(_tier_errors(folder, rel, data))
             cid = data.get("claim_id") or data.get("pending_id")
             if cid:
                 prev = seen_ids.get(str(cid))
                 if prev:
-                    errors.append(f"Duplicate ID {cid!r} in {prev} and claims/{folder}/{f.name}")
+                    errors.append(f"Duplicate ID {cid!r} in {prev} and {rel}")
                 else:
-                    seen_ids[str(cid)] = f"claims/{folder}/{f.name}"
+                    seen_ids[str(cid)] = rel
 
     return (len(errors) == 0), errors, counts
 

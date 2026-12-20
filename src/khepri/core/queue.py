@@ -23,11 +23,11 @@ from typing import Any, Callable
 from khepri.config import KhepriConfig
 from khepri.core.lookups import normalize_pmid, verify_pmid
 
-DEFAULT_RUN_LOG_REL = Path("swarm_memory") / "claim_pipeline_runs_log.jsonl"
+DEFAULT_RUN_LOG_REL = Path("logs") / "claim_pipeline_runs_log.jsonl"
 DEFAULT_REMOTE = "origin"
 DEFAULT_TARGET_BRANCH = "main"
 DEFAULT_FETCH_TIMEOUT_SECONDS = 30
-_REMOTE_CLAIM_PATHS = ("claims/pending", "claims/accepted", "claims/rejected")
+_REMOTE_CLAIM_PATHS = ("claims/pending", "claims/secondary", "claims/accepted", "claims/rejected")
 _REMOTE_DEDUP_PATHS = (*_REMOTE_CLAIM_PATHS, "literature/processed.md", "literature/queue.md")
 
 PMID_RE = re.compile(r"\bPMID[:\s]+(\d{5,9})\b", re.IGNORECASE)
@@ -213,7 +213,7 @@ def _collect_git_ref_state(
                 if (
                     len(parts) == 3
                     and parts[0] == "claims"
-                    and parts[1] in ("pending", "accepted", "rejected")
+                    and parts[1] in ("pending", "secondary", "accepted", "rejected")
                     and rel.suffix == ".json"
                 ):
                     pmid = _extract_source_pmid_from_json_bytes(raw)
@@ -235,7 +235,7 @@ def _collect_git_ref_state(
 
 def _collect_local_claim_source_pmids(repo_root: Path) -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
-    for folder in ("pending", "accepted", "rejected"):
+    for folder in ("pending", "secondary", "accepted", "rejected"):
         d = repo_root / "claims" / folder
         if not d.is_dir():
             continue
@@ -281,7 +281,7 @@ def fetch_github_issues(
     *,
     state: str = "all",
     label: str | None = None,
-    limit: int = 1000,
+    limit: int = 10000,
     issues_json: Path | None = None,
 ) -> list[dict[str, Any]]:
     if issues_json is not None:

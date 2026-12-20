@@ -43,7 +43,9 @@ khepri = [
     "assets/*",
     "templates/static/site/assets/*",
     "templates/static/claim-validation-harness/*",
-    "templates/static/knowledge_graph/schema/*",
+    "templates/static/knowledge-graph/schema/*",
+    "templates/static/harness/**/*.md",
+    "templates/static/tests/*",
 ]
 
 [tool.pytest.ini_options]

@@ -18,6 +18,22 @@ def generate_pending_id() -> str:
     return secrets.token_hex(4)
 
 
+def secondary_filename(pending_id: str, repo_root: Path) -> Path:
+    """Path of a review-sourced secondary claim in claims/secondary/."""
+    return pending_filename(pending_id, repo_root).parent.parent / "secondary" / pending_filename(pending_id, repo_root).name
+
+
+def _find_pending(pending_id: str, repo_root: Path) -> Path:
+    """Locate a not-yet-curated claim in claims/pending/ or claims/secondary/."""
+    src = pending_filename(pending_id, repo_root)
+    if src.exists():
+        return src
+    sec = secondary_filename(pending_id, repo_root)
+    if sec.exists():
+        return sec
+    raise FileNotFoundError(f"Pending claim not found: {src} (or {sec})")
+
+
 def pending_filename(pending_id: str, repo_root: Path) -> Path:
     pid = pending_id[len(_PENDING_PREFIX) :] if pending_id.startswith(_PENDING_PREFIX) else pending_id
     return repo_root / "claims" / "pending" / f"{_PENDING_PREFIX}{pid}.json"
@@ -44,7 +60,7 @@ def _next_neo4j_counter(session: Session, counter_name: str, prefix: str) -> str
     record = result.single()
     if record is None:
         raise RuntimeError(
-            f"Counter '{counter_name}' not found in Neo4j. Run knowledge_graph/seeds/bootstrap.py first."
+            f"Counter '{counter_name}' not found in Neo4j. Run `khepri build-graph --apply` once to create the counters."
         )
     return format_claim_id(prefix, record["value"])
 
@@ -57,9 +73,7 @@ def accept_claim(
     repo_root: Path,
 ) -> str:
     """Atomically assign C#### via Neo4j counter, append accepted event, and move to claims/accepted/."""
-    src = pending_filename(pending_id, repo_root)
-    if not src.exists():
-        raise FileNotFoundError(f"Pending claim not found: {src}")
+    src = _find_pending(pending_id, repo_root)
 
     lock = src.with_suffix(".lock")
     os.rename(src, lock)
@@ -102,9 +116,7 @@ def reject_claim(
     """Atomically assign R#### via Neo4j counter, append rejected event, and move to claims/rejected/."""
     if rejection_class not in ("structural", "biological"):
         raise ValueError(f"rejection_class must be 'structural' or 'biological', got {rejection_class!r}")
-    src = pending_filename(pending_id, repo_root)
-    if not src.exists():
-        raise FileNotFoundError(f"Pending claim not found: {src}")
+    src = _find_pending(pending_id, repo_root)
 
     lock = src.with_suffix(".lock")
     os.rename(src, lock)

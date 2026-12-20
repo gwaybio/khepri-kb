@@ -175,7 +175,7 @@ def render_claim_schema(cfg: KhepriConfig) -> str:
                 "type": "string",
                 "enum": ["primary", "secondary"],
                 "default": "primary",
-                "description": "primary = original study; secondary = review restating cited_pmids (cannot be accepted).",
+                "description": "primary = original study (claims/pending, accepted, rejected); secondary = review restating cited_pmids (lives in claims/secondary/, excluded from graph and README stats, cannot be accepted).",
             },
             "cited_pmids": {
                 "type": "array",
@@ -860,7 +860,7 @@ def render_methods_md(cfg: KhepriConfig) -> str:
 4. **Curation ({cur.name}):** Assigns permanent `C####` (accepted) or `R####` (rejected) IDs and
    enforces scientific governance contracts.
 5. **Deterministic Graph Build ({gb.name}):** Rebuilds Neo4j transactionally from `claims/accepted/`
-   and `knowledge_graph/seeds/` via `khepri build-graph`.
+   and `knowledge-graph/seeds/` via `khepri build-graph`.
 6. **Confidence Scoring ({stat.name}):** Evaluates independent-DOI replication and publication bias
    (PET-PEESE / RoBMA-PSMA) across accumulated evidence.
 """
