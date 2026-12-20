@@ -13,6 +13,7 @@ from khepri.templates import ASSETS_DIR, STATIC_DIR
 from khepri.templates.agents import render_agent_gitconfig
 from khepri.templates.harness import (
     SKILLS_REL,
+    iter_agent_skill_files,
     iter_role_skill_files,
     render_agents_md,
     render_personas_rule,
@@ -26,6 +27,7 @@ from khepri.templates.governance import (
     render_design_md,
     render_edge_constraints,
     render_evidence_rubric,
+    render_governance_readme,
     render_methods_md,
     render_node_schemas,
 )
@@ -125,6 +127,7 @@ def pi_owned_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
         ("README.md", render_readme_md(cfg)),
         ("DESIGN.md", render_design_md(cfg)),
         ("METHODS.md", render_methods_md(cfg)),
+        ("scientific-governance/README.md", render_governance_readme(cfg)),
         ("CITATION.cff", render_citation_cff(cfg)),
         (".gitignore", render_gitignore()),
         (f"{gov}/evidence_rubric.yaml", render_evidence_rubric(cfg)),
@@ -163,6 +166,19 @@ def khepri_owned_static() -> list[tuple[str, str, bool]]:
         ("claim-validation-harness/check_cited_pmids.py", f"{h}/check_cited_pmids.py", False),
         ("claim-validation-harness/check_biolink_mappings.py", f"{h}/check_biolink_mappings.py", False),
         ("claim-validation-harness/check_cypher.py", f"{h}/check_cypher.py", False),
+        ("claim-validation-harness/test_claim_structure.py", f"{h}/test_claim_structure.py", False),
+        ("claim-validation-harness/test_cli_file_filtering.py", f"{h}/test_cli_file_filtering.py", False),
+        ("claim-validation-harness/test_curie_prefixes.py", f"{h}/test_curie_prefixes.py", False),
+        ("claim-validation-harness/test_domain_range.py", f"{h}/test_domain_range.py", False),
+        ("claim-validation-harness/test_outcome_representation.py", f"{h}/test_outcome_representation.py", False),
+        ("claim-validation-harness/test_polarity_predicates.py", f"{h}/test_polarity_predicates.py", False),
+        ("claim-validation-harness/test_related_nodes_unique.py", f"{h}/test_related_nodes_unique.py", False),
+        ("claim-validation-harness/test_source_quote.py", f"{h}/test_source_quote.py", False),
+        ("claim-validation-harness/test_source_tier.py", f"{h}/test_source_tier.py", False),
+        ("claim-validation-harness/harness_fixtures.py", f"{h}/harness_fixtures.py", False),
+        ("claim-validation-harness/fixtures/accepted_encodes.json", f"{h}/fixtures/accepted_encodes.json", False),
+        ("claim-validation-harness/fixtures/accepted_activates.json", f"{h}/fixtures/accepted_activates.json", False),
+        ("claim-validation-harness/fixtures/rejected_associated_with.json", f"{h}/fixtures/rejected_associated_with.json", False),
         ("tests/test_harness_integrity.py", "tests/test_harness_integrity.py", False),
         ("knowledge-graph/schema/constraints.cypher", "knowledge-graph/schema/constraints.cypher", False),
         ("knowledge-graph/schema/indexes.cypher", "knowledge-graph/schema/indexes.cypher", False),
@@ -234,6 +250,8 @@ def generated_outputs(cfg: KhepriConfig) -> list[Output]:
         add(str(pdir / "SOUL.md"), render_soul(agent.role, cfg), "khepri")
         add(str(pdir / "gitconfig"), render_agent_gitconfig(agent, cfg), "khepri")
         for rel, text in iter_role_skill_files(agent.role, cfg):
+            add(str(rel), text, "khepri")
+        for rel, text in iter_agent_skill_files(agent.role, cfg):
             add(str(rel), text, "khepri")
     return list(outs.values())
 

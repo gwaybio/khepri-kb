@@ -470,3 +470,18 @@ def test_stats_and_plots_survive_an_invalid_graph_plan(tmp_path: Path, capsys: p
     stats = collect_stats(repo, load_config(repo), fetch=False)
     assert stats["accepted"] == 1 and "graph" not in stats and "problem" in stats["graph_error"]
     assert "graph stats skipped" in capsys.readouterr().err
+
+
+
+def test_orchestrator_harness_changes_agent_skill_is_generated(tmp_path: Path) -> None:
+    from khepri.scaffold import generated_outputs
+
+    repo = _init(tmp_path / "r")
+    cfg = load_config(repo)
+    h, slug = cfg.agent("orchestrator").handle, cfg.project.slug
+    d = repo / ".hermes/agentic_harness/skills/agent_skills" / h / f"{slug}-harness-changes"
+    skill = (d / "SKILL.md").read_text()
+    assert f"name: {slug}-harness-changes" in skill and "{{" not in skill
+    assert (d / "references/behavior-check.md").is_file() and (d / "references/review-comment-triage.md").is_file()
+    owned = {o.rel: o for o in generated_outputs(cfg)}
+    assert str((d / "SKILL.md").relative_to(repo)) in owned
