@@ -2,13 +2,15 @@
 
 Single source of truth: README.md supplies the title, lead description,
 live hero KPI stats (between <!-- STATS_START --> and <!-- STATS_END -->),
-and full body documentation. Pure Python stdlib — zero external dependencies.
+and full body documentation. Pure Python stdlib, except the optional rotating 3D hairball
+GIF (`render_hairball_gif`), which needs the docs extra.
 """
 from __future__ import annotations
 
 import html
 import re
 import shutil
+import tempfile
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +31,8 @@ STANDALONE_IMAGE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"([^\"]*)\")?
 HTML_COMMENT_SINGLE_RE = re.compile(r"^\s*<!--.*?-->\s*$")
 LEADING_EMOJI_RE = re.compile(r"^[^\w]+", re.UNICODE)
 
+HAIRBALL_PNG_NAME = "graph_hairball.png"
+HAIRBALL_GIF_NAME = "graph_hairball_3d.gif"
 IMAGE_EXTENSIONS = {".png", ".svg", ".jpg", ".jpeg", ".webp", ".gif"}
 
 # Khepri-KB Variation A emblem: 3D teal glass-marble beetle rolling a luminous sphere uphill
@@ -727,8 +731,17 @@ def build_site(
     template_path: Path | None = None,
     assets_dir: Path | None = None,
     output_dir: Path | None = None,
+    hairball_gif: Path | None = None,
+    render_hairball_gif: bool = False,
+    hairball_gif_frames: int = 80,
 ) -> Path:
-    """Build the complete static site into `_site/` and return `index.html` path."""
+    """Build the complete static site into `_site/` and return `index.html` path.
+
+    The Pages-only rotating 3D hairball GIF replaces the README's static `docs/graph_hairball.png` when
+    one is available: `hairball_gif` (an existing file), else a freshly rendered one when
+    `render_hairball_gif` is true (needs `uv sync --extra docs`), else `docs/graph_hairball_3d.gif` if
+    present in the repository. The GIF is never written into the repository itself.
+    """
     root = repo_root.resolve()
     readme = readme_path or (root / "README.md")
     template = template_path or (root / "site" / "template.html")
@@ -784,6 +797,24 @@ def build_site(
     for placeholder, value in replacements.items():
         rendered_html = rendered_html.replace(placeholder, value)
 
+    tmp_gif_dir: Path | None = None
+    gif_source: Path | None = None
+    if hairball_gif is not None and Path(hairball_gif).is_file():
+        gif_source = Path(hairball_gif)
+    elif render_hairball_gif:
+        from khepri.core.graph_plots import generate_graph_overview_figures
+
+        tmp_gif_dir = Path(tempfile.mkdtemp(prefix="khepri-gif-"))
+        generate_graph_overview_figures(
+            root, cfg, gif_output=tmp_gif_dir / HAIRBALL_GIF_NAME, gif_only=True, gif_frames=hairball_gif_frames
+        )
+        if (tmp_gif_dir / HAIRBALL_GIF_NAME).is_file():
+            gif_source = tmp_gif_dir / HAIRBALL_GIF_NAME
+    elif hairball_gif is None and (root / "docs" / HAIRBALL_GIF_NAME).is_file():
+        gif_source = root / "docs" / HAIRBALL_GIF_NAME
+    if gif_source is not None:
+        rendered_html = rendered_html.replace(f'src="docs/{HAIRBALL_PNG_NAME}"', f'src="docs/{HAIRBALL_GIF_NAME}"')
+
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -802,6 +833,13 @@ def build_site(
                 dest = out / "docs" / img_file.name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(img_file, dest)
+
+    if gif_source is not None:
+        gif_dest = out / "docs" / HAIRBALL_GIF_NAME
+        gif_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gif_source, gif_dest)
+    if tmp_gif_dir is not None:
+        shutil.rmtree(tmp_gif_dir, ignore_errors=True)
 
     for rel_img in doc.local_images:
         candidate = (root / rel_img).resolve()

@@ -15,28 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from khepri.config import KhepriConfig, ScopeDriftConfig, TimelineMilestone
+from khepri.core.scope_drift import MODEL_SYSTEM_MESH, PaperMeta, ScopeVocabulary, classify_paper
 
 PMC_IDCONV_BASE = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 ICITE_URL = "https://icite.od.nih.gov/api/pubs?fl=pmid,human,animal,molecular_cellular&pmids="
 OPENALEX_URL = "https://api.openalex.org/works?per-page=100&select=ids,primary_topic&filter=pmid:"
 
-DEFAULT_MODEL_SYSTEM_MESH: frozenset[str] = frozenset(
-    {
-        "mice",
-        "mice, knockout",
-        "mice, transgenic",
-        "mice, mutant strains",
-        "disease models, animal",
-        "models, animal",
-        "models, genetic",
-        "drosophila",
-        "drosophila melanogaster",
-        "zebrafish",
-        "rats",
-        "swine",
-        "saccharomyces cerevisiae",
-    }
-)
+# Model-system MeSH descriptors (kept here for backwards compatibility; defined in scope_drift)
+DEFAULT_MODEL_SYSTEM_MESH: frozenset[str] = MODEL_SYSTEM_MESH
 
 
 def _load_processed_authors(repo_root: Path) -> dict[str, str]:
@@ -855,34 +841,14 @@ def classify_paper_scope(
     keywords: list[str] | tuple[str, ...] = (),
     scope_cfg: ScopeDriftConfig,
 ) -> tuple[str, str]:
-    """Classify a paper as `core_disease`, `broad_pathway_or_model`, or `flagged_drift`."""
-    core_mesh = {m.strip().lower() for m in scope_cfg.core_mesh if m.strip()}
-    core_kw = [k.strip() for k in scope_cfg.core_keywords if k.strip()]
-    overlap = [o.strip() for o in scope_cfg.overlap_terms if o.strip()]
+    """Classify a paper as `core_disease`, `broad_pathway_or_model`, or `flagged_drift`.
 
-    mesh_lower = [(d, d.lower()) for d in mesh_descriptors]
-    for raw_desc, lower_desc in mesh_lower:
-        if lower_desc in core_mesh:
-            return ("core_disease", f"mesh:{raw_desc}")
-
-    for term in core_kw:
-        if re.search(rf"\b{re.escape(term)}\b", title, re.IGNORECASE):
-            return ("core_disease", f"title:{term}")
-
-    body = " ".join(part for part in (abstract, " ".join(keywords)) if part)
-    for term in core_kw:
-        if re.search(rf"\b{re.escape(term)}\b", body, re.IGNORECASE):
-            return ("core_disease", f"abstract:{term}")
-
-    combined = f"{title} {body}"
-    for term in overlap:
-        if re.search(rf"\b{re.escape(term)}\b", combined, re.IGNORECASE):
-            return ("broad_pathway_or_model", f"overlap:{term}")
-    for raw_desc, lower_desc in mesh_lower:
-        if lower_desc in DEFAULT_MODEL_SYSTEM_MESH:
-            return ("broad_pathway_or_model", f"model_mesh:{raw_desc}")
-
-    return ("flagged_drift", "no_core_disease_signal")
+    Thin wrapper over `khepri.core.scope_drift.classify_paper` using only the `scope_drift` vocabulary.
+    """
+    meta = PaperMeta(
+        pmid="", title=title, abstract=abstract, mesh_descriptors=tuple(mesh_descriptors), keywords=tuple(keywords)
+    )
+    return classify_paper(meta, ScopeVocabulary.from_scope_config(scope_cfg))
 
 
 def generate_all_literature_plots(
@@ -890,42 +856,70 @@ def generate_all_literature_plots(
     cfg: KhepriConfig,
     *,
     fetch_missing: bool = True,
+    graph: bool = True,
+    scope_drift: bool = True,
+    scope_drift_git_ref: str | None = None,
 ) -> dict[str, Any]:
-    """Generate all three standard literature plots for a Khepri-KB repository."""
+    """Generate the README figures for a Khepri-KB repository.
+
+    - literature/papers_by_year_cdf.png, papers_by_field_cdf.png, papers_by_access_stacked.png
+    - docs/graph_hairball.png and docs/graph_composition.png (`graph`; files only, no database)
+    - docs/scope_drift.png (`scope_drift`; needs `gh` and NCBI, so skipped when `fetch_missing` is
+      false). A failure here (e.g. an NCBI outage) is reported under `scope_drift.error` and leaves the
+      previous figure in place instead of failing the run.
+    """
+    summary: dict[str, Any] = {}
     papers = load_processed_papers(repo_root)
     if not papers:
-        return {"skipped": True, "reason": "no_processed_papers"}
+        summary.update({"skipped": True, "reason": "no_processed_papers"})
+    else:
+        papers = resolve_paper_access(
+            papers,
+            cache_path=repo_root / "literature" / "paper_access.csv",
+            fetch_missing=fetch_missing,
+            tool=cfg.project.slug,
+            email=cfg.project.pi_email,
+        )
+        papers = resolve_paper_fields(
+            papers,
+            cache_path=repo_root / "literature" / "paper_fields.csv",
+            fetch_missing=fetch_missing,
+            tool=cfg.project.slug,
+            email=cfg.project.pi_email,
+        )
+        label = cfg.disease.short_name
+        summary["cdf"] = plot_papers_by_year_cdf(
+            papers,
+            output_path=repo_root / "literature" / "papers_by_year_cdf.png",
+            disease_label=label,
+            milestones=cfg.disease.milestones,
+        )
+        summary["fields"] = plot_fields_cdf(
+            papers,
+            output_path=repo_root / "literature" / "papers_by_field_cdf.png",
+            disease_label=label,
+        )
+        summary["access"] = plot_access_by_year_stacked(
+            papers,
+            output_path=repo_root / "literature" / "papers_by_access_stacked.png",
+            disease_label=label,
+        )
 
-    papers = resolve_paper_access(
-        papers,
-        cache_path=repo_root / "literature" / "paper_access.csv",
-        fetch_missing=fetch_missing,
-        tool=cfg.project.slug,
-        email=cfg.project.pi_email,
-    )
-    papers = resolve_paper_fields(
-        papers,
-        cache_path=repo_root / "literature" / "paper_fields.csv",
-        fetch_missing=fetch_missing,
-        tool=cfg.project.slug,
-        email=cfg.project.pi_email,
-    )
+    if graph:
+        from khepri.core.graph_plots import generate_graph_overview_figures
 
-    label = cfg.disease.short_name
-    cdf = plot_papers_by_year_cdf(
-        papers,
-        output_path=repo_root / "literature" / "papers_by_year_cdf.png",
-        disease_label=label,
-        milestones=cfg.disease.milestones,
-    )
-    fields = plot_fields_cdf(
-        papers,
-        output_path=repo_root / "literature" / "papers_by_field_cdf.png",
-        disease_label=label,
-    )
-    access = plot_access_by_year_stacked(
-        papers,
-        output_path=repo_root / "literature" / "papers_by_access_stacked.png",
-        disease_label=label,
-    )
-    return {"cdf": cdf, "fields": fields, "access": access}
+        try:
+            summary["graph"] = generate_graph_overview_figures(repo_root, cfg)
+        except ImportError as exc:
+            summary["graph"] = {"skipped": True, "reason": str(exc)}
+
+    if scope_drift:
+        from khepri.core.scope_drift import generate_scope_drift_figure
+
+        try:
+            summary["scope_drift"] = generate_scope_drift_figure(
+                repo_root, cfg, fetch=fetch_missing, git_ref=scope_drift_git_ref
+            )
+        except Exception as exc:  # noqa: BLE001 - gh/NCBI outages must not block the other figures
+            summary["scope_drift"] = {"error": f"{type(exc).__name__}: {exc}"}
+    return summary
