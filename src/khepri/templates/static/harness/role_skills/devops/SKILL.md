@@ -22,7 +22,7 @@ You own `.github/workflows/`, hooks, and the agentic harness; {{orchestrator.nam
 - CI, hook, and commit-machinery pitfalls live in {{infra_engineer.name}}'s skill (`{{skill.infra_engineer}}`).
 - Souls, profiles, and role skills are generated from `khepri.yaml` by `khepri init . --refresh`, which deletes and rewrites `.hermes/profiles/` and `role_skills/`: change the template or `khepri.yaml`, not the generated copy, or the next refresh loses the edit.
 - `.github/workflows/update-stats.yml` (daily and on demand) runs `uv run khepri stats` and `uv run khepri plots` to refresh README stats and plots. `"Papers processed"` has one definition, the one in `khepri stats`.
-- After a harness change, check every skill's frontmatter and every `references/*.md` link resolves, and run `uv run khepri doctor`.
+- After a harness change, run `uv run pytest -q tests/test_harness_integrity.py` (frontmatter, `references/*.md` links, placeholders, size) and `uv run khepri doctor` (profile identities, each soul's role skill exists, every repo path a skill names exists, no secret-looking text in profile files).
 
 ## Retrieval
 

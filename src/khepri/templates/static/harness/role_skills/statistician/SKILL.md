@@ -32,7 +32,7 @@ if len(dois) < 3:
     print("insufficient replication: do not score")
 ```
 
-To build the meta-analytic input, pull each paper's effect size and sample size from its full text (PubMed / Europe PMC / publisher), recording where each number came from.
+To build the meta-analytic input, pull each paper's effect size and sample size from its full text (`uv run khepri fetch <PMID> -o <file>`, else the publisher), recording where each number came from.
 
 ## `independence_flags`
 

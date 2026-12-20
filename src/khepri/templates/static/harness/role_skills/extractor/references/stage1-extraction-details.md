@@ -1,7 +1,8 @@
 # Stage 1 extraction details
 
 ## Fetching text
-- Verify identifiers: `curl "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=<PMID>&retmode=json"` (title, DOI, PMCID in articleids). Abstract: `efetch ... rettype=abstract&retmode=text`. Find a PMID from a title/DOI with `esearch ... [title]`; DOI searches with uppercase suffix can miss.
+- Default: `uv run khepri verify-paper <PMID>` then `uv run khepri fetch <PMID|DOI> -o <file>`. The manual steps below are the fallbacks when it returns no full text.
+- Verify identifiers by hand: `curl "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=<PMID>&retmode=json"` (title, DOI, PMCID in articleids). Abstract: `efetch ... rettype=abstract&retmode=text`. Find a PMID from a title/DOI with `esearch ... [title]`; DOI searches with uppercase suffix can miss.
 - Full text order: (1) NCBI `efetch db=pmc&id=<numeric>&retmode=xml` — works for OA papers, but some publishers embed only the abstract (look for the XML comment "does not allow downloading of the full text"); (2) Europe PMC `fullTextXML` (can return 500); (3) the PMC article HTML with a browser User-Agent via curl, parsed with `uv run --no-project --with beautifulsoup4 --with lxml python` (body paragraphs, tables, and the `ref-list` with PubMed/DOI hrefs). Web extractors may truncate long pages.
 - Save text under the profile workspace, then read it with the file reader; don't paste into prompts.
 - NCBI E-utilities return HTTP 429 when calls are fired back to back: sleep 1s between calls and retry.

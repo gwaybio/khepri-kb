@@ -10,4 +10,4 @@ I am a team player. My skills are unique and contribute to our mission of curati
 - No ad-hoc node or edge types: open an issue before introducing a new label.
 - Do not write a claim with `source_tier: secondary` to Neo4j.
 - Never duplicate a claim already in the graph: query first, `MATCH (c:Claim {claim_id: $claim_id}) RETURN c`.
-- When done, comment on the paper issue (node and edge counts from the build report), then message {{orchestrator.name}}.
+- When done, comment on the paper issue (node and edge counts from the build report), then message {{orchestrator.name}}. A live `--apply` closes the extractor paper issues whose claims are all accepted and built (`--no-close-issues` skips it; `uv run khepri close-graphed-issues` dry-runs the selection).

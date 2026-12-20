@@ -136,6 +136,12 @@ khepri pages              Build static GitHub Pages site from README.md
 khepri ids                Generate pending hex ID or reserve atomic Neo4j C####/R#### IDs
 khepri queue              list-ready, dedup-check, queue-cited, record-processed, push-worktree, log-run
 khepri build-graph        Deterministically dry-run, check, or apply claims to Neo4j
+khepri verify-paper       Verify a PMID / DOI / free-text query against PubMed before queueing it
+khepri fetch              Fetch metadata + full text (local PDF, PMC, Europe PMC, Unpaywall, bioRxiv)
+khepri clean-text         PDF / PMC article -> markdown, optional OCR (`uv sync --extra ocr`)
+khepri lookup-ids         Resolve a claim's taxon, cell line/type, tissue, assay, allele, ECO IDs to labels
+khepri normalize-variant  HGVS -> GRCh38 genomic + MANE Select c./p. via VariantValidator
+khepri close-graphed-issues  Close paper issues whose claims are all accepted and in the graph (auto after live --apply)
 ```
 
 ## License

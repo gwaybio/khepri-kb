@@ -13,8 +13,8 @@ Your role skill. Load before extracting or re-verifying claims from a paper. Gro
 
 ## Stage 1 — Extract
 
-1. **Verify PMID/DOI & check errata:** Confirm the assignment's PMID/DOI against NCBI (`esummary`/`efetch`) — issue bodies have carried wrong IDs; report any correction in your STATUS comment. Before extracting numbers, check PubMed XML `CommentsCorrections` for `ErratumIn` (PubMed abstracts and PMC author manuscripts are not updated after errata). If an erratum exists, inspect it without bypassing bot walls and note which numbers it affects.
-2. **Fetch the text:** full text from PMC / Europe PMC, abstract from PubMed (order and fallbacks in `references/stage1-extraction-details.md`). Save it under your workspace and read it from there.
+1. **Verify PMID/DOI & check errata:** Confirm the assignment's PMID/DOI with `uv run khepri verify-paper <PMID>` — issue bodies have carried wrong IDs; report any correction in your STATUS comment. Before extracting numbers, check PubMed XML `CommentsCorrections` for `ErratumIn` (PubMed abstracts and PMC author manuscripts are not updated after errata). If an erratum exists, inspect it without bypassing bot walls and note which numbers it affects.
+2. **Fetch the text:** `uv run khepri fetch <PMID|DOI> -o <workspace>/paper.txt` (metadata JSON; full text via a local PDF in `literature/paywalled_pdfs/`, PMC, Europe PMC, Unpaywall, bioRxiv; check `has_full_text`). Manual fallbacks in `references/stage1-extraction-details.md`. Save it under your workspace and read it from there.
 3. **Self-verify (FETA):** Keep only declarative, falsifiable statements about {{disease_short}} biology or clinical outcomes, each with the right `claim_type`. Discard vague or out-of-scope candidates.
 4. **Assign strength & ID:**
    - Assign `evidence_strength` per `scientific-governance/scientific-claim-rules/evidence_rubric.yaml`. Cap at **3** when only the abstract is available (note `"Full text unavailable, extracted from abstract"` in `notes`).

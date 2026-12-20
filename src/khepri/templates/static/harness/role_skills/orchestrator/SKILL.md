@@ -41,7 +41,7 @@ Route immediately when a stage completes cleanly; do not ask {{pi_name}} whether
 
 A `[{{extractor.tag}}]` issue stays OPEN until every primary claim from that paper is `accepted` and built into the graph (close only after verifying the deliverable).
 
-1. Check duplicates and verify PMID/DOI first: `uv run khepri queue dedup-check --pmids <PMID>` (checks `literature/processed.md` and open/closed issues). Open new issues with `uv run khepri seed --pmids ...` or `uv run khepri queue queue-cited --pmids ... --source-issue <N>` (use `--dry-run` first).
+1. Check duplicates and verify PMID/DOI first: `uv run khepri verify-paper <PMID>` (or `--doi`, `--search`; never queue a PMID from memory) and `uv run khepri queue dedup-check --pmids <PMID>` (checks `literature/processed.md` and open/closed issues). Open new issues with `uv run khepri seed --pmids ...` or `uv run khepri queue queue-cited --pmids ... --source-issue <N>` (use `--dry-run` first).
 2. Paywalled papers still get issues (check PMC, Europe PMC, Unpaywall in order; body states full-text status; local PDFs live untracked in `literature/paywalled_pdfs/`; the `ready` label releases them).
 3. Use the issue templates in `.github/ISSUE_TEMPLATE/` and title tags (`[{{extractor.tag}}]`, `[{{grounder.tag}}]`, `[{{verifier.tag}}]`, `[{{statistician.tag}}]`, `[{{graph_builder.tag}}]`, `[{{curator.tag}}]`, `[{{infra_engineer.tag}}]`, `[{{devops.tag}}]`), `--body-file` for multi-line bodies, and frame diagnoses as beliefs so the agent verifies. Show {{pi_name}} the paper selection before filing a new batch.
 4. Close issues already superseded by a later commit (`STATUS: DONE — <what landed> in commit <sha>.`).

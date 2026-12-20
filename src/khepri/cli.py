@@ -19,7 +19,9 @@ from khepri.config import (
     load_config,
 )
 from khepri.core.graph_builder import run_build_graph
+from khepri.core.harness_checks import harness_problems
 from khepri.core.ids import generate_pending_id, reserve_claim_id, reserve_rejection_id
+from khepri.core.lookups import search_pmid, verify_pmid
 from khepri.core.pages import build_site
 from khepri.core.plots import generate_all_literature_plots
 from khepri.core.queue import (
@@ -205,6 +207,9 @@ def _cmd_doctor(ns: argparse.Namespace) -> int:
             )
         )
 
+        hp = harness_problems(root, cfg)
+        checks.append(("agentic harness consistent", not hp, "; ".join(hp[:5]) + (" ..." if len(hp) > 5 else "") if hp else "profiles, identities, role skills, skill paths"))
+
     val = run_repo_validation(root)
     checks.append(("claim validation & folder invariants", val["ok"], f"{val['folder_errors']}"))
 
@@ -380,7 +385,74 @@ def _cmd_build_graph(ns: argparse.Namespace) -> int:
         check=ns.check,
         schema_only=ns.schema_only,
         user=cfg.project.neo4j_user,
+        close_issues=not ns.no_close_issues,
+        cfg=cfg,
     )
+
+
+def _cmd_verify_paper(ns: argparse.Namespace) -> int:
+    cfg = _try_config(ns.repo_root)
+    kw = {"tool": cfg.project.slug, "email": cfg.project.pi_email} if cfg else {}
+    if ns.pmid:
+        results = [verify_pmid(ns.pmid, **kw)]
+    elif ns.doi:
+        results = search_pmid(f"{ns.doi}[doi]", max_results=1, **kw)
+    elif ns.search:
+        results = search_pmid(ns.search, max_results=ns.max_results, **kw)
+    else:
+        print("ERROR: give a PMID, --doi or --search", file=sys.stderr)
+        return 2
+    print(json.dumps(results, indent=2))
+    return 0 if results and not any("error" in r for r in results) else 1
+
+
+def _cmd_lookup_ids(ns: argparse.Namespace) -> int:
+    from khepri.core import identifiers
+
+    argv = ([ns.field, ns.identifier] if ns.field else []) + (["--claim", str(ns.claim)] if ns.claim else [])
+    root = None
+    try:
+        root = _resolve_root(ns.repo_root)
+    except FileNotFoundError:
+        pass
+    return identifiers.main(argv, repo_root=root)
+
+
+def _cmd_normalize_variant(ns: argparse.Namespace) -> int:
+    from khepri.core import variants
+
+    argv: list[str] = []
+    for flag, val in (("--text", ns.text), ("--reference", ns.reference), ("--claim", ns.claim), ("--gene", ns.gene)):
+        if val:
+            argv += [flag, str(val)]
+    return variants.main(argv)
+
+
+def _cmd_close_graphed_issues(ns: argparse.Namespace) -> int:
+    from khepri.core.issues import close_graphed_issues
+
+    root = _resolve_root(ns.repo_root)
+    res = close_graphed_issues(root, load_config(root), apply=ns.apply)
+    print(json.dumps(res, indent=2))
+    return 1 if res["errors"] else 0
+
+
+def _passthrough(module: str):
+    """Hand the remaining argv to a core module's own ``main`` (it owns its argparse)."""
+
+    def run(ns: argparse.Namespace) -> int:
+        import importlib
+
+        return int(importlib.import_module(module).main(ns.args))
+
+    return run
+
+
+def _try_config(raw: Path | None) -> KhepriConfig | None:
+    try:
+        return load_config(_resolve_root(raw))
+    except (FileNotFoundError, ValueError):
+        return None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -524,14 +596,62 @@ def build_parser() -> argparse.ArgumentParser:
     p_bg.add_argument("--schema", action="store_true")
     p_bg.add_argument("--check", action="store_true")
     p_bg.add_argument("--schema-only", action="store_true")
+    p_bg.add_argument("--no-close-issues", action="store_true", help="with live --apply: do not close graphed paper issues")
     p_bg.set_defaults(func=_cmd_build_graph)
+
+    # verify-paper
+    p_vp = sub.add_parser("verify-paper", help="Verify a PMID/DOI against PubMed before queueing or extracting it.")
+    p_vp.add_argument("pmid", nargs="?")
+    p_vp.add_argument("--doi")
+    p_vp.add_argument("--search", help="free-text PubMed query")
+    p_vp.add_argument("--max-results", type=int, default=5)
+    p_vp.add_argument("--repo-root", type=Path, default=None)
+    p_vp.set_defaults(func=_cmd_verify_paper)
+
+    # lookup-ids
+    p_li = sub.add_parser("lookup-ids", help="Resolve a claim's identifiers (taxon, cell line/type, tissue, assay, allele, ECO) and print each label.")
+    p_li.add_argument("field", nargs="?")
+    p_li.add_argument("identifier", nargs="?")
+    p_li.add_argument("--claim", type=Path)
+    p_li.add_argument("--repo-root", type=Path, default=None)
+    p_li.set_defaults(func=_cmd_lookup_ids)
+
+    # normalize-variant
+    p_nv = sub.add_parser("normalize-variant", help="Normalize an HGVS variant to GRCh38 + MANE Select via VariantValidator.")
+    p_nv.add_argument("--text")
+    p_nv.add_argument("--reference")
+    p_nv.add_argument("--claim", type=Path)
+    p_nv.add_argument("--gene")
+    p_nv.set_defaults(func=_cmd_normalize_variant)
+
+    # fetch / clean-text (arguments are parsed by the core modules themselves)
+    p_fe = sub.add_parser("fetch", help="Fetch a paper by PMID or DOI (metadata JSON; full text via PMC, Europe PMC, Unpaywall, local PDF).", add_help=False)
+    p_fe.add_argument("args", nargs=argparse.REMAINDER)
+    p_fe.set_defaults(func=_passthrough(_PASSTHROUGH["fetch"]))
+    p_ct = sub.add_parser("clean-text", help="Convert a PDF or PMC article to markdown (marker-pdf; `uv sync --extra ocr`).", add_help=False)
+    p_ct.add_argument("args", nargs=argparse.REMAINDER)
+    p_ct.set_defaults(func=_passthrough(_PASSTHROUGH["clean-text"]))
+
+    # close-graphed-issues
+    p_cg = sub.add_parser("close-graphed-issues", help="Close paper issues whose claims are all accepted and in the graph (dry run by default).")
+    p_cg.add_argument("--apply", action="store_true")
+    p_cg.add_argument("--repo-root", type=Path, default=None)
+    p_cg.set_defaults(func=_cmd_close_graphed_issues)
 
     return parser
 
 
+_PASSTHROUGH = {"fetch": "khepri.core.fetcher", "clean-text": "khepri.core.text_cleaner"}
+
+
 def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in _PASSTHROUGH:
+        import importlib
+
+        return int(importlib.import_module(_PASSTHROUGH[args[0]]).main(args[1:]))
     parser = build_parser()
-    ns = parser.parse_args(argv)
+    ns = parser.parse_args(args)
     return int(ns.func(ns))
 
 
