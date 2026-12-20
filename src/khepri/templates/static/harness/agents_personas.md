@@ -5,7 +5,9 @@ description: Bridge Antigravity (agy, IDE, /swarm, subagents, workflows) to {{sl
 
 # Agent Personas & Swarm Bridge for Antigravity
 
-This repository is runtime-agnostic: its canonical agent definitions live in `.hermes/` and `AGENTS.md`, and are read by Hermes, Antigravity or any other runtime. Never duplicate `SOUL.md` or role skills into `.agents/`; always read the live files in `.hermes/` so every runtime stays in sync.
+> **Optional runtime adapter.** This file and `.agents/skills.json` exist only for runtimes that read `.agents/` (e.g. Antigravity). Nothing else in the repository depends on them; delete them if your runtime does not use them (a `khepri init --refresh` recreates them).
+
+This repository is runtime-agnostic: its canonical agent definitions live in `.hermes/` and `AGENTS.md`, and any agent runtime reads them from there. Never duplicate `SOUL.md` or role skills into `.agents/`; always read the live files in `.hermes/` so every runtime stays in sync.
 
 ## Available Personas
 

@@ -33,6 +33,8 @@ uv tool install git+https://github.com/gwaybio/khepri-kb.git
 uv add git+https://github.com/gwaybio/khepri-kb.git
 ```
 
+Once releases are on PyPI (`.github/workflows/release.yml`, triggered by a `vX.Y.Z` tag), `uv add khepri-kb` works too. The import package is `khepri`; an unrelated PyPI project is also named `khepri`, so don't install both in one environment.
+
 ### 2. Initialize a new disease knowledge base
 
 Create a `khepri.yaml` (or pass CLI flags directly):
@@ -98,11 +100,25 @@ agents:
   devops: DevOps
 ```
 
-After renaming any agent in `khepri.yaml`, propagate the update across `AGENTS.md`, `.hermes/profiles/`, `.hermes/agentic_harness/skills/role_skills/`, `.agents/`, `claims/schema.json`, `claim_contract.yaml`, the claim-validation harness, harness integrity tests, and git hooks without touching existing claims, agent skills (`agent_skills/`), or `README.md`. The same command upgrades an existing repository to a newer khepri-kb harness (and moves legacy `knowledge_graph/` → `knowledge-graph/`):
+## Upgrading an existing repository (`khepri init . --refresh`)
+
+The same command applies `khepri.yaml` edits (e.g. renamed agents) and upgrades a repository to the installed khepri-kb. Upgrade the package first, preview, then apply:
 
 ```bash
-uv run khepri init . --refresh
+uv lock --upgrade-package khepri-kb && uv sync
+uv run khepri init . --refresh --dry-run     # plan only: what is created, updated, kept, removed, and why
+uv run khepri init . --refresh               # apply; then `khepri doctor`, `pytest -q`, review `git diff`, commit
 ```
+
+It is generic: it does not apply hand-written patches, it re-renders every file khepri generates and compares, file by file, using `.khepri/manifest.json` (commit it), which records the khepri version and a hash of every file khepri last wrote.
+
+| File class | Examples | On refresh |
+|---|---|---|
+| **khepri-owned** | `AGENTS.md`, souls, role skills, `claims/schema.json`, `claim_contract.yaml`, validator, workflows, `scripts/`, Cypher schema, site assets | Rewritten to the current template. **Blocked** if edited since khepri wrote it (or uncommitted in git); `--force` backs it up to `.khepri/backup/` and replaces it. |
+| **PI-owned** | `README.md`, `DESIGN.md`, `METHODS.md`, `pyproject.toml`, `evidence_rubric.yaml`, `edge_constraints.yaml`, `node_schemas.yaml`, `CODEOWNERS` | Updated only if never edited; otherwise kept and reported as drift (`--propose` writes the new template to `.khepri/proposed/` to diff). `.gitignore` and the khepri-kb dependency only get missing lines/extras added. |
+| **Not generated** | `claims/`, seeds, `literature/`, `agent_skills/`, `logs/`, your own workflows and scripts | Never read or written. |
+
+Also: files an older khepri generated but no longer does are removed if unedited (kept with a warning if edited); legacy layouts are migrated (`knowledge_graph/` → `knowledge-graph/`, `swarm_memory/` run log → `logs/`) unless both old and new exist; refresh refuses to downgrade (manifest newer than the installed khepri) without `--force`. Repos created before the manifest existed get a warning that local edits cannot be detected: review `git diff` before committing.
 
 ---
 
@@ -110,8 +126,9 @@ uv run khepri init . --refresh
 
 Set `project.graph_backend` in `khepri.yaml` (or `khepri init --graph-backend`):
 
-- `neo4j` (default): a Neo4j server; `NEO4J_URI` / `NEO4J_PASSWORD` from the environment, live writes gated by `KHEPRI_BUILD_LIVE=1`.
-- `ladybug`: an embedded single-file LadybugDB database at `knowledge-graph/<slug>.lbug` (`uv sync --extra ladybug`); no server, built in a temp dir and swapped in only when every check passes.
+- `ladybug` (default, also for a `khepri.yaml` without the key): an embedded single-file LadybugDB database at `knowledge-graph/<slug>.lbug` (`uv sync --extra ladybug`); no server, built in a temp dir and swapped in only when every check passes.
+- `neo4j`: a Neo4j server; `NEO4J_URI` / `NEO4J_PASSWORD` from the environment, live writes gated by `KHEPRI_BUILD_LIVE=1`. 
+- `both`: both databases from the same claims. `khepri build-graph` builds LadybugDB unless you pass `--backend neo4j` (or `--backend all`).
 
 Both are built from the same plan (`claims/accepted/` + `knowledge-graph/seeds/`) and run the same checks. Claim IDs never need the database: `khepri ids accept|reject` uses a local lock-guarded counter shared by every worktree.
 
@@ -134,7 +151,7 @@ Both are built from the same plan (`claims/accepted/` + `knowledge-graph/seeds/`
 ## CLI Reference
 
 ```text
-khepri init <dir>         Scaffold a new disease knowledge base (or --refresh after config edits)
+khepri init <dir>         Scaffold a new disease knowledge base (or --refresh [--dry-run] [--propose] [--force] to upgrade one)
 khepri github-setup       Create standard issue labels on GitHub
 khepri seed               PubMed-verify, deduplicate, and open paper-reading issues
 khepri doctor             Audit config, governance files, profiles, and validator health

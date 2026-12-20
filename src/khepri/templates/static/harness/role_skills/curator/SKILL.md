@@ -17,7 +17,7 @@ Your role skill. Load before accepting, rejecting, or editing claims, or decidin
 4. **Accept, reject, or fix:**
    - Use `uv run khepri ids accept|reject <pending_id> --by {{curator.handle}}` (or `accept_claim()` / `reject_claim()` from `khepri.core.ids`; dates from `date +%F`). Never hand-assign `C####`/`R####` IDs. `rejection_class` (`structural` or `biological`) and `reason` live on the `rejected` event only.
    - Do mechanical fixes yourself (predicate, missing field, rubric conflict, `related_nodes` label) instead of bouncing back.
-   - For claim-only curation commits, `uv run khepri validate` and `check_cited_pmids.py` are sufficient (do NOT run the full test suite on every claim-only commit — CI runs it on `main`).
+   - For claim-only curation commits, `uv run khepri validate` and `check_cited_pmids.py` are sufficient (do NOT run `pytest` on every claim-only commit — CI runs `pytest` on `main`).
 5. **{{verifier.name}} verification:** Ask {{orchestrator.name}} to route disputed claims to {{verifier.name}}. A `CONTRADICTED` verdict goes to {{pi_name}}. When {{verifier.name}} reports `SUPPORTED` in an issue comment, append `{"event": "verified", "date": "<{{verifier.name}}'s date>", "agent": "{{verifier.handle}}"}` to `curation_history` at curation.
 
 ## Pitfalls

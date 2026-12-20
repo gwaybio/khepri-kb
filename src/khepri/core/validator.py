@@ -79,8 +79,12 @@ def check_claim_folders(repo_root: Path) -> tuple[bool, list[str], dict[str, int
     return (len(errors) == 0), errors, counts
 
 
-def run_repo_validation(repo_root: Path) -> dict[str, Any]:
-    """Run folder invariants plus the repo's governance claim validator (if present)."""
+def run_repo_validation(repo_root: Path, files: list[Path] | None = None) -> dict[str, Any]:
+    """Run folder invariants plus the repo's governance claim validator (if present).
+
+    ``files`` limits the claim validator to those claim files (CI passes only the changed ones);
+    folder invariants always cover every claim folder.
+    """
     ok_folders, folder_errors, counts = check_claim_folders(repo_root)
     results: dict[str, Any] = {
         "folders_ok": ok_folders,
@@ -94,7 +98,7 @@ def run_repo_validation(repo_root: Path) -> dict[str, Any]:
     )
     if validator_script.is_file():
         res = subprocess.run(
-            [sys.executable, str(validator_script)],
+            [sys.executable, str(validator_script), *(["--files", *map(str, files)] if files else [])],
             cwd=repo_root,
             capture_output=True,
             text=True,

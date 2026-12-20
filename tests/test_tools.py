@@ -313,3 +313,147 @@ def test_ladybug_backend_config_renders_backend_specific_harness(tmp_path: Path)
         raw["project"]["graph_backend"] = "sqlite"
         (repo / "khepri.yaml").write_text(yaml.safe_dump(raw))
         load_config(repo)
+
+
+
+def test_both_backends_render_both_sections_and_build_dispatch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = tmp_path / "both"
+    assert khepri_main([
+        "init", str(repo), "--slug", "both-kb", "--disease", "Example Disease", "--short-name", "ED",
+        "--repo", "o/both-kb", "--pi-name", "Jane Doe", "--pi-email", "j@x.org", "--pi-github", "jd",
+        "--graph-backend", "both",
+    ]) == 0
+    cfg = load_config(repo)
+    assert cfg.project.graph_backends == ["neo4j", "ladybug"]
+    agents = (repo / "AGENTS.md").read_text()
+    assert "## Graph databases: Neo4j and LadybugDB" in agents
+    assert "### Neo4j" in agents and "### LadybugDB" in agents and "NEO4J_PASSWORD" in agents
+    skill = next((repo / ".hermes/agentic_harness/skills/role_skills/graph-builder").glob("*/SKILL.md")).read_text()
+    assert "Running the builder (Neo4j)" in skill and "Running the builder (LadybugDB)" in skill
+    assert harness_problems(repo, cfg) == []
+    capsys.readouterr()
+    # --backend must name a configured backend; schema flags need neo4j
+    assert khepri_main(["build-graph", "--repo-root", str(repo), "--backend", "ladybug", "--schema-only"]) == 2
+    one = tmp_path / "one"
+    assert khepri_main([
+        "init", str(one), "--slug", "one-kb", "--disease", "Example Disease", "--short-name", "ED",
+        "--repo", "o/one-kb", "--pi-name", "Jane Doe", "--pi-email", "j@x.org", "--pi-github", "jd",
+        "--graph-backend", "ladybug",
+    ]) == 0
+    assert khepri_main(["build-graph", "--repo-root", str(one), "--backend", "neo4j"]) == 2
+    assert "not configured" in capsys.readouterr().err
+
+
+def test_refresh_blocks_on_edited_khepri_files_and_force_backs_them_up(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _init(tmp_path / "r")
+    assert (repo / ".khepri/manifest.json").is_file()
+    ci = repo / ".github/workflows/ci.yml"
+    original = ci.read_text()
+    ci.write_text(original + "# local tweak\n")
+    capsys.readouterr()
+    assert khepri_main(["init", str(repo), "--refresh"]) == 1
+    out = capsys.readouterr()
+    assert "BLOCKED: .github/workflows/ci.yml is khepri-owned" in out.out
+    assert ci.read_text().endswith("# local tweak\n")  # nothing written
+    assert khepri_main(["init", str(repo), "--refresh", "--force"]) == 0
+    assert ci.read_text() == original
+    backups = list((repo / ".khepri/backup").rglob("ci.yml"))
+    assert backups and backups[0].read_text().endswith("# local tweak\n")
+
+
+def test_refresh_updates_unedited_pi_files_keeps_edited_ones_and_removes_orphans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json as _json
+
+    repo = _init(tmp_path / "r")
+    mpath = repo / ".khepri/manifest.json"
+    manifest = _json.loads(mpath.read_text())
+    # Simulate an older template: the PI never touched METHODS.md, but khepri's template changed since.
+    methods = repo / "METHODS.md"
+    methods.write_text("old template\n")
+    from khepri.upgrade import sha256
+
+    manifest["files"]["METHODS.md"]["sha256"] = sha256(b"old template\n")
+    # The PI edited the edge constraints; khepri's template differs from the edit.
+    gov = repo / "scientific-governance/scientific-claim-rules/edge_constraints.yaml"
+    gov.write_text(gov.read_text() + "\n# PI edit\n")
+    # A file an older khepri generated but no longer does.
+    orphan = repo / ".github/workflows/retired.yml"
+    orphan.write_text("name: retired\n")
+    manifest["files"][".github/workflows/retired.yml"] = {"owner": "khepri", "sha256": sha256(b"name: retired\n")}
+    mpath.write_text(_json.dumps(manifest))
+
+    capsys.readouterr()
+    assert khepri_main(["init", str(repo), "--refresh", "--dry-run"]) == 0
+    dry = capsys.readouterr().out
+    assert "update (never edited): 1" in dry and "drift (kept): 1" in dry and "remove (no longer generated): 1" in dry
+    assert methods.read_text() == "old template\n" and orphan.exists()  # dry run wrote nothing
+
+    assert khepri_main(["init", str(repo), "--refresh", "--propose"]) == 0
+    assert methods.read_text() != "old template\n"
+    assert gov.read_text().endswith("# PI edit\n")
+    assert (repo / ".khepri/proposed/scientific-governance/scientific-claim-rules/edge_constraints.yaml").is_file()
+    assert not orphan.exists()
+
+
+def test_refresh_of_a_pre_manifest_repo_migrates_layout_and_warns(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _init(tmp_path / "r")
+    (repo / ".khepri/manifest.json").unlink()
+    (repo / "knowledge-graph").rename(repo / "knowledge_graph")
+    (repo / "swarm_memory").mkdir()
+    (repo / "swarm_memory/claim_pipeline_runs_log.jsonl").write_text('{"run": 1}\n')
+    stale_skill = repo / ".hermes/agentic_harness/skills/role_skills/curator/old-skill-name/SKILL.md"
+    stale_skill.parent.mkdir(parents=True)
+    stale_skill.write_text("old\n")
+    capsys.readouterr()
+    assert khepri_main(["init", str(repo), "--refresh"]) == 0
+    out = capsys.readouterr().out
+    assert "No .khepri/manifest.json" in out and "knowledge_graph/ -> knowledge-graph/" in out
+    assert (repo / "knowledge-graph/seeds/entity_names.csv").is_file() and not (repo / "knowledge_graph").exists()
+    assert (repo / "logs/claim_pipeline_runs_log.jsonl").read_text() == '{"run": 1}\n'
+    assert not (repo / "swarm_memory").exists() and not stale_skill.exists()
+    assert (repo / ".khepri/manifest.json").is_file()
+
+
+def test_build_graph_defaults_to_ladybug_including_legacy_configs(tmp_path: Path) -> None:
+    import yaml
+
+    repo = _init(tmp_path / "r")
+    raw = yaml.safe_load((repo / "khepri.yaml").read_text())
+    raw["project"]["graph_backend"] = "both"
+    (repo / "khepri.yaml").write_text(yaml.safe_dump(raw))
+    assert load_config(repo).project.default_build_backend == "ladybug"
+    raw["project"].pop("graph_backend")
+    (repo / "khepri.yaml").write_text(yaml.safe_dump(raw))
+    legacy = load_config(repo).project
+    assert legacy.graph_backends == ["ladybug"] and not legacy.graph_backend_explicit
+
+
+
+def test_refresh_interactive_decisions_show_diff_and_back_up(tmp_path: Path) -> None:
+    from khepri.config import load_config as _load
+    from khepri.scaffold import plan_refresh, scaffold_repo
+    from khepri.upgrade import resolve_interactively
+
+    repo = _init(tmp_path / "r")
+    ci = repo / ".github/workflows/ci.yml"
+    ci.write_text(ci.read_text() + "# local tweak\n")
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "\nPI notes\n")
+    cfg = _load(repo)
+    plan = plan_refresh(cfg, repo)
+    assert plan.blockers and set(plan.decisions) == {".github/workflows/ci.yml", "README.md"}
+    answers = iter(["d", "y", "n"])  # ci.yml (edited khepri-owned, asked first): diff, then overwrite; README: keep
+    shown: list[str] = []
+    assert resolve_interactively(plan, lambda _prompt: next(answers), shown.append)
+    assert any("(khepri template)" in s and "-# local tweak" in s for s in shown)
+    assert not plan.blockers
+    scaffold_repo(cfg, repo, refresh=True, plan=plan)
+    assert not ci.read_text().endswith("# local tweak\n")
+    assert next((repo / ".khepri/backup").rglob("ci.yml")).read_text().endswith("# local tweak\n")
+    assert readme.read_text().endswith("PI notes\n")
+    # quitting aborts without deciding
+    ci.write_text(ci.read_text() + "# again\n")
+    plan = plan_refresh(cfg, repo)
+    assert not resolve_interactively(plan, lambda _p: "q", lambda _t: None)

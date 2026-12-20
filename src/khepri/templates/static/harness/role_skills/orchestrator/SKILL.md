@@ -33,6 +33,8 @@ Route immediately when a stage completes cleanly; do not ask {{pi_name}} whether
 | Workflow/hook/CI/harness change needed | Small fix yourself; larger goes to {{devops.name}}. Validator/tooling/grounding/seed/DB bugs go to {{infra_engineer.name}} |
 
 - Claims are strictly sequential per claim (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`); papers run concurrently (`scripts/workflows/claim_pipeline.py` for multi-paper runs).
+- **Paper queue:** cited primaries are queued whether or not they are open access (paywalled ones get a `blocked`/paywalled issue); run `uv run khepri queue rescue-paywalled` (dry run, then `--apply`) to promote issues that now have a Europe PMC or Unpaywall copy.
+- **Harness PRs** (AGENTS.md, `.agents/`, `.hermes/`): before approving, compare behaviour with `uv run khepri eval-harness --base-ref origin/main --head-ref origin/<branch> --pr <N>` (`--list` previews the scenarios; the agent command comes from `--agent-cmd` or `KHEPRI_EVAL_AGENT_CMD`).
 - Dispatch with a reply expected (FYI-only messages are the exception), one issue per fresh-context agent, and verify live `git log` / `gh issue list` rather than waiting silently.
 
 ## Paper issues

@@ -104,7 +104,7 @@ def test_scaffold_validate_stats_pages_and_zero_nf1_leakage(tmp_path: Path) -> N
     # 3. Validate, doctor, stats, pages
     assert khepri_main(["validate", "--repo-root", str(repo)]) == 0
     assert khepri_main(["doctor", "--repo-root", str(repo)]) == 0
-    assert khepri_main(["stats", "--repo-root", str(repo)]) == 0
+    assert khepri_main(["stats", "--no-fetch", "--repo-root", str(repo)]) == 0
 
     readme = (repo / "README.md").read_text(encoding="utf-8")
     assert "| 1 | 1 | 0 | 1 |" in readme

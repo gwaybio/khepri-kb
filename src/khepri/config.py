@@ -10,6 +10,7 @@ import yaml
 
 CONFIG_FILENAME = "khepri.yaml"
 GRAPH_BACKENDS = ("neo4j", "ladybug")
+GRAPH_BACKEND_CHOICES = (*GRAPH_BACKENDS, "both")
 
 DEFAULT_ROLES: list[dict[str, str]] = [
     {
@@ -120,6 +121,7 @@ class DiseaseConfig:
     mondo_id: str = ""
     omim_id: str = ""
     summary: str = ""
+    pubmed_query: str = ""  # PubMed query that defines the disease literature (for coverage stats)
     core_genes: list[str] = field(default_factory=list)
     seed_pmids: list[str] = field(default_factory=list)
     milestones: list[TimelineMilestone] = field(default_factory=list)
@@ -134,20 +136,34 @@ class ProjectConfig:
     pi_email: str
     pi_github: str
     bot_domain: str = ""
-    graph_backend: str = "neo4j"  # "neo4j" (server) or "ladybug" (embedded single-file .lbug)
+    graph_backend: str = "ladybug"  # "ladybug" (embedded single-file .lbug), "neo4j" (server), or "both"
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
     default_concurrency: int = 4
     oa_only: bool = True
     include_verifier: bool = True
     khepri_spec: str = "khepri-kb @ git+https://github.com/gwaybio/khepri-kb.git"
+    # False when khepri.yaml predates project.graph_backend (now LadybugDB; refresh warns)
+    graph_backend_explicit: bool = field(default=True, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.bot_domain:
             self.bot_domain = f"{self.slug}.bot"
-        if self.graph_backend not in GRAPH_BACKENDS:
-            raise ValueError(f"project.graph_backend must be one of {GRAPH_BACKENDS}, got {self.graph_backend!r}")
+        if self.graph_backend not in GRAPH_BACKEND_CHOICES:
+            raise ValueError(
+                f"project.graph_backend must be one of {GRAPH_BACKEND_CHOICES}, got {self.graph_backend!r}"
+            )
         self.pi_github = self.pi_github.lstrip("@")
+
+    @property
+    def graph_backends(self) -> list[str]:
+        """The graph databases this repository builds: one or both of neo4j / ladybug."""
+        return list(GRAPH_BACKENDS) if self.graph_backend == "both" else [self.graph_backend]
+
+    @property
+    def default_build_backend(self) -> str:
+        """Backend `khepri build-graph` builds without --backend: LadybugDB unless only Neo4j is configured."""
+        return "ladybug" if "ladybug" in self.graph_backends else "neo4j"
 
 
 @dataclass
@@ -203,6 +219,7 @@ class KhepriConfig:
                 "mondo_id": self.disease.mondo_id,
                 "omim_id": self.disease.omim_id,
                 "summary": self.disease.summary,
+                "pubmed_query": self.disease.pubmed_query,
                 "core_genes": list(self.disease.core_genes),
                 "seed_pmids": list(self.disease.seed_pmids),
                 "milestones": [{"year": m.year, "label": m.label} for m in self.disease.milestones],
@@ -245,7 +262,9 @@ class KhepriConfig:
             pi_email=str(proj_raw["pi_email"]).strip(),
             pi_github=str(proj_raw["pi_github"]).strip(),
             bot_domain=str(proj_raw.get("bot_domain") or "").strip(),
-            graph_backend=str(proj_raw.get("graph_backend") or "neo4j").strip().lower(),
+            # LadybugDB is the default, including for configs written before the key existed.
+            graph_backend=str(proj_raw.get("graph_backend") or "ladybug").strip().lower(),
+            graph_backend_explicit=bool(proj_raw.get("graph_backend")),
             neo4j_uri=str(proj_raw.get("neo4j_uri") or "bolt://localhost:7687").strip(),
             neo4j_user=str(proj_raw.get("neo4j_user") or "neo4j").strip(),
             default_concurrency=int(proj_raw.get("default_concurrency", 4)),
@@ -276,6 +295,7 @@ class KhepriConfig:
             mondo_id=str(dis_raw.get("mondo_id") or "").strip(),
             omim_id=str(dis_raw.get("omim_id") or "").strip(),
             summary=str(dis_raw.get("summary") or "").strip(),
+            pubmed_query=str(dis_raw.get("pubmed_query") or "").strip(),
             core_genes=[str(g) for g in (dis_raw.get("core_genes") or [])],
             seed_pmids=[str(p) for p in (dis_raw.get("seed_pmids") or [])],
             milestones=milestones,

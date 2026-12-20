@@ -171,7 +171,10 @@ def make_plan(inp: dict[str, Any]) -> dict[str, Any]:
         t = c.get("semantic_triple")
         links: list[tuple[str, str]] = []
         for r in c["related_nodes"]:
-            label, ident, lt = r["label"], r["identifier"], r["edge_type"]
+            label, ident, lt = r["label"], r["identifier"], r.get("edge_type")
+            if lt is None:
+                errors.append(f"{cid}: related node {ident} has no edge_type (one of {sorted(LINK_TYPES)})")
+                continue
             if label not in entity_labels:
                 errors.append(f"{cid}: related node {ident} has label {label!r}, not an entity label")
             if lt not in LINK_TYPES:

@@ -1,7 +1,7 @@
 """khepri-kb: disease-agnostic agentic AI harness for biomedical knowledge graphs."""
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from khepri.config import KhepriConfig, load_config
 

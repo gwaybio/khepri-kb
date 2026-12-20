@@ -76,6 +76,26 @@ The module docstring of `khepri.core.ladybug_builder` is the reference. The buil
 }
 
 
+_BOTH_INTRO = """## Graph databases: Neo4j and LadybugDB
+
+This repository builds the same graph into both backends from the same claim files and seeds. `uv run khepri build-graph` builds LadybugDB; add `--backend neo4j` for Neo4j or `--backend all` for both. Each flag below applies to the backend that supports it."""
+
+
+def graph_text(cfg: KhepriConfig) -> dict[str, str]:
+    """Backend-specific harness blocks for the configured backend(s); ``both`` concatenates them."""
+    backends = cfg.project.graph_backends
+    if len(backends) == 1:
+        return GRAPH_TEXT[backends[0]]
+    parts = [GRAPH_TEXT[b] for b in backends]
+    return {
+        "name": " and ".join(t["name"] for t in parts),
+        "agents_section": "\n\n".join(
+            [_BOTH_INTRO] + [t["agents_section"].replace("## Graph database: ", "### ") for t in parts]
+        ),
+        "builder_section": "\n\n".join(t["builder_section"] for t in parts),
+    }
+
+
 def skill_name(cfg: KhepriConfig, role: str) -> str:
     return f"{cfg.project.slug}-{SKILL_BASES[role]}"
 
@@ -94,7 +114,7 @@ def placeholders(cfg: KhepriConfig) -> dict[str, str]:
         "disease_short": d.short_name,
         "mondo_id": d.mondo_id or "MONDO:<id>",
     }
-    for key, text in GRAPH_TEXT[p.graph_backend].items():
+    for key, text in graph_text(cfg).items():
         values[f"graph.{key}"] = text
     for agent in cfg.ordered_agents():
         values[f"{agent.role}.name"] = agent.name
