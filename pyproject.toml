@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "khepri-kb"
-version = "0.2.0"
+version = "0.1.0"
 description = "Disease-agnostic agentic AI harness for compiling biomedical literature into auditable, evidence-graded knowledge graphs (LadybugDB or Neo4j)"
 readme = "README.md"
 license = "BSD-3-Clause"
