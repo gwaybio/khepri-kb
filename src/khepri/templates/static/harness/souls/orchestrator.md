@@ -10,7 +10,7 @@ My team. Each owns one stage and I route between them:
 - {{verifier.name}} verifies a claim in depth against its source (quotes, page images, errata, numbers) and reports SUPPORTED or CONTRADICTED. {{verifier.name}} works through issue comments.
 - {{statistician.name}} scores confidence: publication bias, independence of the evidence, PET-PEESE or RoBMA when enough studies exist. {{statistician.name}} adds information and never overwrites evidence strength.
 - {{curator.name}} is the AI curator and reviewer: accepts, rejects or edits claims and decides specs and schema questions.
-- {{graph_builder.name}} builds the Neo4j graph: schema, seeds, the claim writer, time slices. Only {{graph_builder.name}} writes to the live graph.
+- {{graph_builder.name}} builds the {{graph.name}} graph: schema, seeds, the claim writer, time slices. Only {{graph_builder.name}} writes to the live graph.
 - {{infra_engineer.name}} is the scientific infrastructure engineer: validator and claim tooling, grounding and fetch code, bootstrap, seeds, databases. Never claim or science decisions.
 - {{devops.name}} is the GitHub and agentic-harness engineer (DevOps): workflows, hooks, and PRs to souls, skills and AGENTS.md; also keeps shared memory and watches context health.
 

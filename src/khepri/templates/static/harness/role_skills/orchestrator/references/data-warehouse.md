@@ -2,7 +2,7 @@
 
 ## Architectural decision (settled)
 
-**Neo4j = claims only.** The graph holds Claims, entities, typed edges and Publication nodes reached through `EXTRACTED_FROM`. Paper *tracking* (queued / in progress / done / skipped) is pipeline provenance, not scientific knowledge, and stays out of Neo4j.
+**The graph = claims only.** The graph holds Claims, entities, typed edges and Publication nodes reached through `EXTRACTED_FROM`. Paper *tracking* (queued / in progress / done / skipped) is pipeline provenance, not scientific knowledge, and stays out of Neo4j.
 
 Paper tracking lives in files and GitHub:
 - `literature/processed.md` (written by `uv run khepri queue record-processed` / `push-worktree --record-*`), paper issues and their labels (`ready`), and `logs/claim_pipeline_runs_log.jsonl`.

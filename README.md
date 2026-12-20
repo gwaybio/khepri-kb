@@ -106,6 +106,15 @@ uv run khepri init . --refresh
 
 ---
 
+## Graph backends
+
+Set `project.graph_backend` in `khepri.yaml` (or `khepri init --graph-backend`):
+
+- `neo4j` (default): a Neo4j server; `NEO4J_URI` / `NEO4J_PASSWORD` from the environment, live writes gated by `KHEPRI_BUILD_LIVE=1`.
+- `ladybug`: an embedded single-file LadybugDB database at `knowledge-graph/<slug>.lbug` (`uv sync --extra ladybug`); no server, built in a temp dir and swapped in only when every check passes.
+
+Both are built from the same plan (`claims/accepted/` + `knowledge-graph/seeds/`) and run the same checks. Claim IDs never need the database: `khepri ids accept|reject` uses a local lock-guarded counter shared by every worktree.
+
 ## Default Agent Roles
 
 | Role | Default Handle | Responsibility |
@@ -133,9 +142,9 @@ khepri validate           Run JSON Schema, claim contract, rubric, and folder in
 khepri stats              Refresh README.md KPI table (claims, unique triples, papers)
 khepri plots              Regenerate timeline CDF, iCite/OpenAlex fields CDF, and OA stacked chart
 khepri pages              Build static GitHub Pages site from README.md
-khepri ids                Generate pending hex ID or reserve atomic Neo4j C####/R#### IDs
+khepri ids                pending hex ID; accept/reject a claim (C####/R#### from a local lock-guarded counter); resurrect
 khepri queue              list-ready, dedup-check, queue-cited, record-processed, push-worktree, log-run
-khepri build-graph        Deterministically dry-run, check, or apply claims to Neo4j
+khepri build-graph        Deterministically dry-run, check, or apply claims to the graph (Neo4j or LadybugDB)
 khepri verify-paper       Verify a PMID / DOI / free-text query against PubMed before queueing it
 khepri fetch              Fetch metadata + full text (local PDF, PMC, Europe PMC, Unpaywall, bioRxiv)
 khepri clean-text         PDF / PMC article -> markdown, optional OCR (`uv sync --extra ocr`)

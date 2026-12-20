@@ -36,26 +36,16 @@ Claims from reviews live in `claims/secondary/` (`ECO:0000033`, strength ≤ 2, 
 
 ## Using `accept_claim()` and `reject_claim()`
 
-Always use `khepri.core.ids` (never hand-edit `claim_id` or move files manually):
+Always use `khepri ids` (never hand-edit `claim_id` or move files manually). It assigns the next ID from a local lock-guarded counter shared by every worktree (no database needed) and moves the file:
 
-```python
-import os
-from pathlib import Path
-from neo4j import GraphDatabase
-from khepri.core.ids import accept_claim, reject_claim
-
-root = Path(".")
-today = "YYYY-MM-DD"  # date +%F
-driver = GraphDatabase.driver(os.environ.get("NEO4J_URI", "bolt://localhost:7687"),
-                              auth=("neo4j", os.environ["NEO4J_PASSWORD"]))
-with driver.session() as s:
-    cid = accept_claim(pending_id, s, curated_by="{{curator.handle}}", curation_date=today, repo_root=root)
-    rid = reject_claim(pending_id, s, "structural", "reason text",
-                       curated_by="{{curator.handle}}", curation_date=today, repo_root=root)
-driver.close()
+```bash
+uv run khepri ids accept <pending_id> --by {{curator.handle}} --date "$(date +%F)"
+uv run khepri ids reject <pending_id> --class structural --reason "reason text" --by {{curator.handle}} --date "$(date +%F)"
+uv run khepri ids resurrect R0123 --reason "PMID:<new paper> shows ..." --by {{curator.handle}}
 ```
 
-- If Neo4j auth fails, stop and report the blocker — never hand-assign IDs.
+The same functions are importable as `accept_claim`, `reject_claim` and `resurrect_claim` from `khepri.core.ids` for batch scripts.
+
 - **Critical staging rule:** `accept_claim()`/`reject_claim()` move files on disk; always stage `claims/pending/` alongside `claims/accepted/` and `claims/rejected/` (`git add claims/`) so deletions are staged and no cross-folder duplicates remain.
 - `accept_claim()` does not run validation — run `uv run khepri validate` and `check_cited_pmids.py` before committing.
 

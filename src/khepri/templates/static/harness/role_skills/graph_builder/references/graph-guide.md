@@ -28,5 +28,5 @@ Never hand-assign a `claim_id`: `uv run khepri ids accept` (atomic through APOC)
 ## Pitfalls
 1. A node or edge that violates `node_schemas.yaml` or `edge_constraints.yaml` breaks the contract; those files are the contract, not the builder.
 2. No ad-hoc node or edge types: a claim that needs one is a schema change (issue and {{curator.name}}'s approval first).
-3. A graph change that exists only in the running Neo4j instance is invisible to CI and to anyone who re-clones: change the seeds or the claim files, commit, rebuild.
+3. A graph change that exists only in the running graph database is invisible to CI and to anyone who re-clones: change the seeds or the claim files, commit, rebuild.
 4. No semicolon inside a string or comment in a seed or schema file (the builder splits statements on semicolons).

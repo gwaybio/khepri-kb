@@ -86,6 +86,7 @@ def _cmd_init(ns: argparse.Namespace) -> int:
                 pi_email=ns.pi_email,
                 pi_github=ns.pi_github,
                 khepri_spec=ns.khepri_spec or ProjectConfig.khepri_spec,
+                graph_backend=ns.graph_backend,
             ),
             disease=DiseaseConfig(
                 name=ns.disease,
@@ -210,6 +211,12 @@ def _cmd_doctor(ns: argparse.Namespace) -> int:
         hp = harness_problems(root, cfg)
         checks.append(("agentic harness consistent", not hp, "; ".join(hp[:5]) + (" ..." if len(hp) > 5 else "") if hp else "profiles, identities, role skills, skill paths"))
 
+        if cfg.project.graph_backend == "ladybug":
+            import importlib.util
+
+            has_lb = importlib.util.find_spec("ladybug") is not None
+            checks.append(("ladybug backend installed", has_lb, "ok" if has_lb else "run `uv sync --extra ladybug`"))
+
     val = run_repo_validation(root)
     checks.append(("claim validation & folder invariants", val["ok"], f"{val['folder_errors']}"))
 
@@ -263,18 +270,25 @@ def _cmd_pages(ns: argparse.Namespace) -> int:
 
 
 def _cmd_ids(ns: argparse.Namespace) -> int:
-    root = _resolve_root(ns.repo_root)
+    from khepri.core.ids import accept_claim, reject_claim, resurrect_claim
+
     if ns.id_action == "pending":
         print(generate_pending_id())
         return 0
+    root = _resolve_root(ns.repo_root)
     if ns.id_action == "accept":
-        print(reserve_claim_id(root))
-        return 0
-    if ns.id_action == "reject":
-        print(reserve_rejection_id(root))
-        return 0
-    return 2
-
+        print(accept_claim(ns.target, curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    elif ns.id_action == "reject":
+        if not ns.rejection_class:
+            print("ERROR: reject needs --class structural|biological", file=sys.stderr)
+            return 2
+        print(reject_claim(ns.target, rejection_class=ns.rejection_class, reason=ns.reason or "",
+                           curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    elif ns.id_action == "resurrect":
+        print(resurrect_claim(ns.target, reason=ns.reason or "", curated_by=ns.by, curation_date=ns.date, repo_root=root))
+    else:
+        return 2
+    return 0
 
 def _cmd_queue(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
@@ -378,6 +392,15 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
 def _cmd_build_graph(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
     cfg = load_config(root)
+    if cfg.project.graph_backend == "ladybug":
+        from khepri.core.ladybug_builder import run_build_ladybug
+
+        if ns.schema or ns.schema_only:
+            print("ERROR: --schema/--schema-only apply only to the neo4j backend", file=sys.stderr)
+            return 2
+        return run_build_ladybug(
+            root, slug=cfg.project.slug, output=ns.output, apply=ns.apply, check=ns.check, fts=ns.fts,
+        )
     return run_build_graph(
         root,
         apply=ns.apply,
@@ -481,6 +504,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--genes", nargs="*", help="Core gene symbols.")
     p_init.add_argument("--seed-pmids", nargs="*", help="Initial seed PubMed IDs.")
     p_init.add_argument("--khepri-spec", help="Optional PEP 508 khepri-kb dependency spec for pyproject.toml.")
+    p_init.add_argument("--graph-backend", choices=["neo4j", "ladybug"], default="neo4j", help="Graph database backend.")
     p_init.set_defaults(func=_cmd_init)
 
     # github-setup
@@ -530,8 +554,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_pages.set_defaults(func=_cmd_pages)
 
     # ids
-    p_ids = sub.add_parser("ids", help="Generate pending hex ID or reserve atomic C#### / R#### IDs.")
-    p_ids.add_argument("id_action", choices=["pending", "accept", "reject"])
+    p_ids = sub.add_parser(
+        "ids",
+        help="pending: new hex ID; accept/reject <pending_id>: assign C####/R#### and move the file; resurrect <R####>.",
+    )
+    p_ids.add_argument("id_action", choices=["pending", "accept", "reject", "resurrect"])
+    p_ids.add_argument("target", nargs="?", help="pending_id (accept/reject) or R#### (resurrect)")
+    p_ids.add_argument("--by", default="curator", help="agent handle (or 'human') recorded in curation_history")
+    p_ids.add_argument("--date", help="event date YYYY-MM-DD (default: today)")
+    p_ids.add_argument("--class", dest="rejection_class", choices=["structural", "biological"])
+    p_ids.add_argument("--reason")
     p_ids.add_argument("--repo-root", type=Path, default=None)
     p_ids.set_defaults(func=_cmd_ids)
 
@@ -590,13 +622,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.set_defaults(func=_cmd_queue)
 
     # build-graph
-    p_bg = sub.add_parser("build-graph", help="Deterministically build or check the Neo4j graph from accepted claims.")
+    p_bg = sub.add_parser("build-graph", help="Deterministically build or check the graph (backend from khepri.yaml: neo4j or ladybug).")
     p_bg.add_argument("--repo-root", type=Path, default=None)
     p_bg.add_argument("--apply", action="store_true")
     p_bg.add_argument("--schema", action="store_true")
     p_bg.add_argument("--check", action="store_true")
     p_bg.add_argument("--schema-only", action="store_true")
     p_bg.add_argument("--no-close-issues", action="store_true", help="with live --apply: do not close graphed paper issues")
+    p_bg.add_argument("--output", type=Path, default=None, help="ladybug backend: .lbug path (default knowledge-graph/<slug>.lbug)")
+    p_bg.add_argument("--fts", action="store_true", help="ladybug backend: build the BM25 full-text index over claim text")
     p_bg.set_defaults(func=_cmd_build_graph)
 
     # verify-paper

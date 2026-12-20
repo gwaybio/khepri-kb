@@ -61,9 +61,7 @@ For a PR, describe what changed and why; the PI dispatches review and approves. 
 - **Agent messages** (your agent runtime's dispatch and handoff) are for dispatch, handoffs and quick questions between agents. Agents message {{orchestrator.name}}, who routes. When your stage is done, message {{orchestrator.name}} as well as commenting: say what was done, any blockers, and whether the next stage is ready.
 - **Never tag anyone** in an issue or PR: no `@` handles of agents or people. Tags send email.
 
-## Neo4j
-
-URI `bolt://localhost:7687`, user `neo4j` (overridable in `khepri.yaml`). The password comes only from the `NEO4J_PASSWORD` environment variable (a GitHub secret of the same name in CI). Never hardcode it and never fall back to a default. If auth fails, stop and message {{orchestrator.name}}: repeated failures lock out every agent.
+{{graph.agents_section}}
 
 ## Python environment
 

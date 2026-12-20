@@ -27,6 +27,10 @@ docs = [
     "matplotlib>=3.9.0",
     "numpy>=1.26.0",
 ]
+ladybug = [
+    # Embedded single-file graph backend (alternative to Neo4j): `graph.backend: ladybug`.
+    "ladybug>=0.23.1,<0.24",
+]
 ocr = [
     # marker-pdf pulls in PyTorch + transformers (~4 GB); only for `khepri clean-text`.
     "marker-pdf>=2.2.0",

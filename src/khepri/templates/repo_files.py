@@ -7,6 +7,21 @@ from datetime import date
 from khepri.config import KhepriConfig
 
 
+def _khepri_dependency(cfg: KhepriConfig) -> str:
+    """khepri-kb dependency spec, with the ladybug extra when the repo uses the embedded backend."""
+    spec = cfg.project.khepri_spec
+    if cfg.project.graph_backend != "ladybug" or "[" in spec.split("@", 1)[0]:
+        return spec
+    name, sep, rest = spec.partition(" @")
+    return f"{name.strip()}[ladybug]{sep}{rest}" if sep else f"{spec.strip()}[ladybug]"
+
+
+def _graph_link(cfg: KhepriConfig) -> str:
+    if cfg.project.graph_backend == "ladybug":
+        return "LadybugDB (embedded, single-file)"
+    return "[Neo4j](https://neo4j.com/)"
+
+
 def render_pyproject_toml(cfg: KhepriConfig) -> str:
     pkg_name = cfg.project.slug
     return f"""[project]
@@ -16,7 +31,7 @@ description = "Evidence-graded biomedical knowledge graph for {cfg.disease.name}
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "{cfg.project.khepri_spec}",
+    "{_khepri_dependency(cfg)}",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +65,9 @@ build/
 .DS_Store
 literature/paywalled_pdfs/
 .env
+*.lbug
+*.lbug.*
+claims/.khepri-claim-counters.*
 """
 
 
@@ -166,8 +184,8 @@ GitHub issues, isolated git worktrees, and CI validators as a formal engineering
    ontology CURIEs.
 2. **Adversarial verification & curation:** **{ver.name}** audits flagged claims read-only against
    primary sources; **{cur.name}** assigns permanent `C####` (accepted) or `R####` (rejected) IDs.
-3. **Deterministic graph construction:** **{gb.name}** rebuilds [Neo4j](https://neo4j.com/)
-   transactionally from `claims/accepted/` so claim JSON files remain the sole source of truth,
+3. **Deterministic graph construction:** **{gb.name}** rebuilds the {_graph_link(cfg)} graph
+   from `claims/accepted/` so claim JSON files remain the sole source of truth,
    while **{stat.name}** scores publication bias and independent replication.
 
 ## Agent Roster

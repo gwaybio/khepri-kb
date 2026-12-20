@@ -18,7 +18,7 @@ Literature basis: Hetionet (Himmelstein et al. 2017), RTX-KG2 (Wood et al. 2022,
 - Edge type = `semantic_triple.predicate` from the claim JSON ({{grounder.name}} fills this).
 - Edge properties: `claim_ids` (array). Summary values such as `first_reported` and the confidence are recomputed from the claims at build time; evidence type, strength, context and `knowledge_level` are properties of the claim, never of the edge.
 - **Coalescing rule (RTX-KG2 pattern):** claims sharing `(subject_CURIE, predicate, object_CURIE, result_polarity)` share ONE typed direct edge; claim ids are appended to its `claim_ids`. Context does not affect which claims share an edge. No duplicate edges; evidence accumulates on the edge.
-- Predicate vocabulary: short uppercase Neo4j edge labels PLUS a `biolink_predicate` property carrying the full Biolink URI (`biolink:treats`) on each edge (RTX-KG2 / Monarch LPG pattern: readable labels for Cypher, interoperability via the property).
+- Predicate vocabulary: short uppercase edge labels PLUS a `biolink_predicate` property carrying the full Biolink URI (`biolink:treats`) on each edge (RTX-KG2 / Monarch LPG pattern: readable labels for Cypher, interoperability via the property).
 
 ### Layer 2 — Claim node as evidence mediator (provenance + aggregation)
 

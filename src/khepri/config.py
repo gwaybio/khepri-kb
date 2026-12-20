@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 CONFIG_FILENAME = "khepri.yaml"
+GRAPH_BACKENDS = ("neo4j", "ladybug")
 
 DEFAULT_ROLES: list[dict[str, str]] = [
     {
@@ -133,6 +134,7 @@ class ProjectConfig:
     pi_email: str
     pi_github: str
     bot_domain: str = ""
+    graph_backend: str = "neo4j"  # "neo4j" (server) or "ladybug" (embedded single-file .lbug)
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
     default_concurrency: int = 4
@@ -143,6 +145,8 @@ class ProjectConfig:
     def __post_init__(self) -> None:
         if not self.bot_domain:
             self.bot_domain = f"{self.slug}.bot"
+        if self.graph_backend not in GRAPH_BACKENDS:
+            raise ValueError(f"project.graph_backend must be one of {GRAPH_BACKENDS}, got {self.graph_backend!r}")
         self.pi_github = self.pi_github.lstrip("@")
 
 
@@ -182,6 +186,7 @@ class KhepriConfig:
                 "slug": self.project.slug,
                 "github_repo": self.project.github_repo,
                 "bot_domain": self.project.bot_domain,
+                "graph_backend": self.project.graph_backend,
                 "pi_name": self.project.pi_name,
                 "pi_email": self.project.pi_email,
                 "pi_github": self.project.pi_github,
@@ -240,6 +245,7 @@ class KhepriConfig:
             pi_email=str(proj_raw["pi_email"]).strip(),
             pi_github=str(proj_raw["pi_github"]).strip(),
             bot_domain=str(proj_raw.get("bot_domain") or "").strip(),
+            graph_backend=str(proj_raw.get("graph_backend") or "neo4j").strip().lower(),
             neo4j_uri=str(proj_raw.get("neo4j_uri") or "bolt://localhost:7687").strip(),
             neo4j_user=str(proj_raw.get("neo4j_user") or "neo4j").strip(),
             default_concurrency=int(proj_raw.get("default_concurrency", 4)),

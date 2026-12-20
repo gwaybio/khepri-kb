@@ -232,3 +232,84 @@ def test_new_cli_commands_are_registered() -> None:
     sub = next(a for a in build_parser()._actions if a.dest == "command")
     for name in ("verify-paper", "lookup-ids", "normalize-variant", "close-graphed-issues"):
         assert name in sub.choices  # type: ignore[union-attr]
+
+
+# --- local claim-ID counter and graph backend ----------------------------------------------------
+
+def _pending(repo: Path, pid: str, **extra) -> None:
+    claim = {"pending_id": pid, "claim_id": None, "status": "pending",
+             "curation_history": [{"event": "extracted", "date": "2026-01-01", "agent": "extractor"}], **extra}
+    (repo / "claims" / "pending" / f"pending_{pid}.json").write_text(json.dumps(claim))
+
+
+def test_accept_reject_resurrect_use_a_local_counter_floored_to_existing_ids(tmp_path: Path) -> None:
+    from khepri.core.ids import accept_claim, counter_paths, reject_claim, resurrect_claim
+
+    repo = _init(tmp_path / "r")
+    (repo / "claims" / "accepted" / "C0041.json").write_text("{}")
+    for pid in ("0000aaaa", "0000bbbb", "0000cccc"):
+        _pending(repo, pid)
+    assert accept_claim("0000aaaa", repo_root=repo, curation_date="2026-02-02") == "C0042"
+    assert accept_claim("0000bbbb", repo_root=repo) == "C0043"
+    rid = reject_claim("0000cccc", rejection_class="structural", reason="bad predicate", repo_root=repo)
+    assert rid == "R0001"
+    assert counter_paths(repo)[0].is_file()
+    new_pid = resurrect_claim("R0001", reason="PMID:1234567 supports it", repo_root=repo)
+    revived = json.loads((repo / "claims" / "pending" / f"pending_{new_pid}.json").read_text())
+    assert revived["resurrected_from"] == "R0001" and revived["status"] == "pending"
+    assert not (repo / "claims" / "rejected" / "R0001.json").exists()
+    # the stored counter never goes backwards, even when files disappear
+    (repo / "claims" / "accepted" / "C0043.json").unlink()
+    _pending(repo, "0000dddd")
+    assert accept_claim("0000dddd", repo_root=repo) == "C0044"
+
+
+def test_secondary_claims_are_never_accepted_and_the_counter_does_not_move(tmp_path: Path) -> None:
+    from khepri.core.ids import accept_claim
+
+    repo = _init(tmp_path / "r")
+    (repo / "claims" / "secondary" / "pending_0000eeee.json").write_text(json.dumps(
+        {"pending_id": "0000eeee", "claim_id": None, "status": "pending", "source_tier": "secondary"}))
+    with pytest.raises(ValueError, match="secondary"):
+        accept_claim("0000eeee", repo_root=repo)
+    assert (repo / "claims" / "secondary" / "pending_0000eeee.json").is_file()
+    _pending(repo, "0000ffff")
+    assert accept_claim("0000ffff", repo_root=repo) == "C0001"
+
+
+def test_ids_cli_accepts_and_rejects(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _init(tmp_path / "r")
+    _pending(repo, "0000abcd")
+    _pending(repo, "0000dcba")
+    capsys.readouterr()
+    assert khepri_main(["ids", "accept", "0000abcd", "--by", "curator", "--repo-root", str(repo)]) == 0
+    assert khepri_main(["ids", "reject", "0000dcba", "--class", "biological", "--reason", "x",
+                        "--repo-root", str(repo)]) == 0
+    out = capsys.readouterr().out.split()
+    assert out == ["C0001", "R0001"]
+    assert khepri_main(["ids", "reject", "0000dcba", "--repo-root", str(repo)]) == 2
+
+
+def test_ladybug_backend_config_renders_backend_specific_harness(tmp_path: Path) -> None:
+    repo = tmp_path / "lb"
+    assert khepri_main([
+        "init", str(repo), "--slug", "lb-kb", "--disease", "Example Disease", "--short-name", "ED",
+        "--repo", "o/lb-kb", "--pi-name", "Jane Doe", "--pi-email", "j@x.org", "--pi-github", "jd",
+        "--graph-backend", "ladybug",
+    ]) == 0
+    cfg = load_config(repo)
+    assert cfg.project.graph_backend == "ladybug"
+    agents = (repo / "AGENTS.md").read_text()
+    assert "## Graph database: LadybugDB" in agents and "knowledge-graph/lb-kb.lbug" in agents
+    assert "NEO4J_PASSWORD" not in agents
+    skill = next((repo / ".hermes/agentic_harness/skills/role_skills/graph-builder").glob("*/SKILL.md")).read_text()
+    assert "Running the builder (LadybugDB)" in skill and "KHEPRI_BUILD_LIVE" not in skill
+    assert 'khepri-kb[ladybug] @ git+' in (repo / "pyproject.toml").read_text()
+    assert "*.lbug" in (repo / ".gitignore").read_text()
+    assert harness_problems(repo, cfg) == []
+    with pytest.raises(ValueError, match="graph_backend"):
+        import yaml
+        raw = yaml.safe_load((repo / "khepri.yaml").read_text())
+        raw["project"]["graph_backend"] = "sqlite"
+        (repo / "khepri.yaml").write_text(yaml.safe_dump(raw))
+        load_config(repo)

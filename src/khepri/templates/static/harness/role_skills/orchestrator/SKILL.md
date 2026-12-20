@@ -60,8 +60,8 @@ A `[{{extractor.tag}}]` issue stays OPEN until every primary claim from that pap
 - **{{curator.name}}'s rejections expose schema gaps, not {{extractor.name}}/{{grounder.name}} failures:** open an `[{{infra_engineer.tag}}]` issue on systematic patterns.
 - **{{statistician.name}}:** `N_effective` matters more than `N_total` (correlated trials get `independence_flags`; `confidence_score` stays null below 3).
 - **Errata:** check `<PMID>[pmid] AND erratum[pt]` in PubMed before accepting numerical claims; route unresolved discrepancies to {{verifier.name}}.
-- **Dedup:** `uv run khepri queue dedup-check` for papers; Neo4j for claims (no paper-tracking nodes in Neo4j). Review articles are discovery leads (`source_tier: secondary`), not primary claim sources.
-- **Live graph writes:** always get a rolled-back dry run with before/after counts and {{pi_name}}'s approval before `KHEPRI_BUILD_LIVE=1`; schema and data are separate steps (`--schema-only` first). On Neo4j auth lockout, stop all agents immediately.
+- **Dedup:** `uv run khepri queue dedup-check` for papers; the graph for claims (no paper-tracking nodes in the graph). Review articles are discovery leads (`source_tier: secondary`), not primary claim sources.
+- **Live graph writes:** always get a dry run with before/after counts and {{pi_name}}'s approval before `--apply` to the shared graph (Neo4j backend: `KHEPRI_BUILD_LIVE=1`, schema and data as separate steps with `--schema-only` first, and on an auth lockout stop all agents immediately).
 
 ### Working with {{pi_name}}
 - **A question is not a dispatch** (even a leading one). Answer each item, propose what you would change, and wait.

@@ -17,7 +17,7 @@ This repository is runtime-agnostic: its canonical agent definitions live in `.h
 | `{{verifier.handle}}` | {{verifier.name}} | Deep fact-checking | `.hermes/profiles/{{verifier.handle}}/SOUL.md` | `{{skill.verifier}}` |
 | `{{statistician.handle}}` | {{statistician.name}} | Publication bias & confidence scoring | `.hermes/profiles/{{statistician.handle}}/SOUL.md` | `{{skill.statistician}}` |
 | `{{curator.handle}}` | {{curator.name}} | PI-level claim curation | `.hermes/profiles/{{curator.handle}}/SOUL.md` | `{{skill.curator}}` |
-| `{{graph_builder.handle}}` | {{graph_builder.name}} | Neo4j knowledge graph migrations & writes | `.hermes/profiles/{{graph_builder.handle}}/SOUL.md` | `{{skill.graph_builder}}` |
+| `{{graph_builder.handle}}` | {{graph_builder.name}} | {{graph.name}} knowledge graph builds | `.hermes/profiles/{{graph_builder.handle}}/SOUL.md` | `{{skill.graph_builder}}` |
 | `{{infra_engineer.handle}}` | {{infra_engineer.name}} | Scientific infra, validators, seeds | `.hermes/profiles/{{infra_engineer.handle}}/SOUL.md` | `{{skill.infra_engineer}}` |
 | `{{devops.handle}}` | {{devops.name}} | GitHub / DevOps / agentic harness | `.hermes/profiles/{{devops.handle}}/SOUL.md` | `{{skill.devops}}` |
 
@@ -34,7 +34,7 @@ When the user asks you to act as one of these agents (e.g., "run as {{extractor.
 
 ## Orchestrating the Swarm ({{orchestrator.name}} in Antigravity)
 
-Durable swarm state lives in git, GitHub issues/PRs, `claims/`, and Neo4j, not inside any runtime, so Antigravity can run {{orchestrator.name}}'s full routing loop (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`) using Antigravity's native dispatch primitives:
+Durable swarm state lives in git, GitHub issues/PRs, `claims/`, and the graph database, not inside any runtime, so Antigravity can run {{orchestrator.name}}'s full routing loop (`{{extractor.name}} -> {{grounder.name}} -> [{{verifier.name}}] -> {{curator.name}} -> {{graph_builder.name}} -> [{{statistician.name}}]`) using Antigravity's native dispatch primitives:
 
 - **Interactive team (`/swarm`):** The coordinator runs as `{{orchestrator.handle}}` (read `.hermes/profiles/{{orchestrator.handle}}/SOUL.md` and load `{{skill.orchestrator}}`) and spawns specialists by handle (`{{extractor.handle}}`, `{{grounder.handle}}`, `{{verifier.handle}}`, `{{statistician.handle}}`, `{{curator.handle}}`, `{{graph_builder.handle}}`, `{{infra_engineer.handle}}`, `{{devops.handle}}`).
 - **Lightweight delegation (no `/swarm`):** Acting as `{{orchestrator.handle}}`, use `define_subagent` / `invoke_subagent` and `send_message` to dispatch isolated specialists.

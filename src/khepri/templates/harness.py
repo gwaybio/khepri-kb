@@ -44,6 +44,38 @@ SKILLS_REL = Path(".hermes") / "agentic_harness" / "skills"
 _PLACEHOLDER_RE = re.compile(r"(?<!\$)\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
 
 
+# Backend-specific harness text, selected by khepri.yaml project.graph_backend.
+GRAPH_TEXT: dict[str, dict[str, str]] = {
+    "neo4j": {
+        "name": "Neo4j",
+        "agents_section": """## Graph database: Neo4j
+
+URI `bolt://localhost:7687`, user `neo4j` (both overridable in `khepri.yaml`). The password comes only from the `NEO4J_PASSWORD` environment variable (a GitHub secret of the same name in CI). Never hardcode it and never fall back to a default. If auth fails, stop and message {{orchestrator.name}}: repeated failures lock out every agent. Claim IDs (`uv run khepri ids accept|reject`) do not need the database.""",
+        "builder_section": """## Running the builder (Neo4j)
+The module docstring of `khepri.core.graph_builder` is the reference. `NEO4J_URI` and `NEO4J_PASSWORD` come from the environment, no default for either; do not guess the password after an auth failure. The build runs in one transaction. Flags:
+- No flag: a dry run. It builds, checks and rolls back, then prints the report.
+- `--apply`: commit, only when every check passes. `--schema` with `--apply` runs `knowledge-graph/schema/*.cypher` first.
+- `--check`: exit 1 if a check fails or the running graph differs from a fresh build (drift between the claim files and the graph). Rolls back.
+- `--schema-only`: run the schema files alone and print constraint and index counts before and after. Cannot be combined with the other flags.
+- `NEO4J_URI` is explicit every time (the live graph is on port 7687). `--apply` and `--schema-only` on port 7687 also need `KHEPRI_BUILD_LIVE=1`; rehearse on a scratch instance first. A live `--apply` closes the paper issues whose claims are all accepted and built (`--no-close-issues` skips it).
+- Order: dry run, read the report, then `--apply`. Before applying to the live graph, send the dry-run report to {{orchestrator.name}} (who asks {{pi_name}} first), then run `--check` after applying to confirm.""",
+    },
+    "ladybug": {
+        "name": "LadybugDB",
+        "agents_section": """## Graph database: LadybugDB
+
+The graph is an embedded single-file LadybugDB database, `knowledge-graph/{{slug}}.lbug`, built by `uv run khepri build-graph` (install with `uv sync --extra ladybug`). There is no server and no password. The `.lbug` file is a build artifact (gitignored): rebuild it from the claim files, never edit it. Claim IDs (`uv run khepri ids accept|reject`) do not need the database.""",
+        "builder_section": """## Running the builder (LadybugDB)
+The module docstring of `khepri.core.ladybug_builder` is the reference. The build runs in a temporary directory next to the output and is swapped into place only when every check passes. Flags:
+- No flag: a dry run. It builds and checks in a temporary directory, prints the report, and leaves `knowledge-graph/{{slug}}.lbug` untouched.
+- `--apply`: swap the fresh build into place, only when every check passes.
+- `--check`: exit 1 if a check fails or the existing `.lbug` differs from a fresh build (drift between the claim files and the graph). Writes nothing.
+- `--fts`: also build the BM25 full-text index over claim text. `--output <path>` writes elsewhere (e.g. a scratch copy to rehearse on).
+- Order: dry run, read the report, then `--apply`, then `--check` to confirm. Send the dry-run report to {{orchestrator.name}} before replacing the shared database file.""",
+    },
+}
+
+
 def skill_name(cfg: KhepriConfig, role: str) -> str:
     return f"{cfg.project.slug}-{SKILL_BASES[role]}"
 
@@ -62,6 +94,8 @@ def placeholders(cfg: KhepriConfig) -> dict[str, str]:
         "disease_short": d.short_name,
         "mondo_id": d.mondo_id or "MONDO:<id>",
     }
+    for key, text in GRAPH_TEXT[p.graph_backend].items():
+        values[f"graph.{key}"] = text
     for agent in cfg.ordered_agents():
         values[f"{agent.role}.name"] = agent.name
         values[f"{agent.role}.handle"] = agent.handle
@@ -80,7 +114,8 @@ def render(text: str, cfg: KhepriConfig, *, source: str = "<template>") -> str:
             raise KeyError(f"{source}: unknown harness placeholder {{{{{key}}}}}")
         return values[key]
 
-    return _PLACEHOLDER_RE.sub(sub, text)
+    out = _PLACEHOLDER_RE.sub(sub, text)
+    return _PLACEHOLDER_RE.sub(sub, out)  # graph.* sections may themselves contain placeholders
 
 
 def _read(rel: str | Path) -> tuple[str, str]:

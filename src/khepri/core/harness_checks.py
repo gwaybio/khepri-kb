@@ -72,7 +72,7 @@ def skill_path_problems(root: Path) -> list[str]:
         for n, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
             for m in SKILL_PATH.finditer(line):
                 t = m.group(1).rstrip(".,;:)")
-                if not t or t == "references/" or any(c in t for c in "<*{$#") or t.startswith(MAY_NOT_EXIST):
+                if not t or t == "references/" or any(c in t for c in "<*{$#") or t.startswith(MAY_NOT_EXIST) or t.endswith(".lbug"):
                     continue
                 target = (skill_dir / t) if t.startswith("references/") and skill_dir else (root / t)
                 if not target.exists():

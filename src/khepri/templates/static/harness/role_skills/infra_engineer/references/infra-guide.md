@@ -41,22 +41,11 @@ uv run python scientific-governance/claim-validation-harness/claim_validator.py 
 
 `uv run khepri validate` checks that every claim is in the right folder and in only one folder.
 
-## Local Neo4j for testing
+## Local graph for testing
 
-Start a local or scratch Neo4j with APOC installed, export `NEO4J_URI` and `NEO4J_PASSWORD`, then:
-```bash
-uv run khepri build-graph --apply --schema   # on :7687 also needs KHEPRI_BUILD_LIVE=1
-```
-
-Check APOC is actually loaded before debugging a `uv run khepri ids accept` failure — it's a server plugin, not a pip package, so `pyproject.toml` can never fix a missing-APOC error:
-```bash
-uv run python -c "
-import os
-from neo4j import GraphDatabase
-d = GraphDatabase.driver(os.environ['NEO4J_URI'], auth=('neo4j', os.environ['NEO4J_PASSWORD']))
-print(d.session().run('RETURN apoc.version() AS v').single()['v'])
-"
-```
+- Neo4j backend: start a local or scratch Neo4j, export `NEO4J_URI` and `NEO4J_PASSWORD`, then `uv run khepri build-graph --apply --schema` (on :7687 this also needs `KHEPRI_BUILD_LIVE=1`).
+- LadybugDB backend: `uv sync --extra ladybug`, then `uv run khepri build-graph --apply --output /tmp/scratch.lbug` (no server).
+- Claim IDs (`uv run khepri ids accept|reject`) use a local lock-guarded counter, not the database, so an ID failure is never a database problem.
 
 ## CI debugging
 
@@ -79,9 +68,8 @@ gh run view <run_id> --repo {{github_repo}} --log | grep -i <step name or error>
   bash step.sh
   ```
   This catches YAML-escaping bugs (e.g. wrong backslash count in an embedded `python -c "..."` string) before they cost you a CI round-trip.
-- A CI Neo4j container needs `-e NEO4J_PLUGINS='["apoc"]'` to download APOC at startup — without it, anything using `apoc.lock.nodes()` (claim id reservation) fails only in CI, never locally where your dev Neo4j already has the plugin.
 
 ## Pitfalls specific to a shared-checkout swarm
 
 - **Pre-commit hooks can stash-and-modify files on a failed commit attempt** (trailing-whitespace / end-of-file-fixer). After any failed `git commit`, re-run `git status --short` before your next attempt — the hook may have "restored" files with trivial whitespace fixes applied, which you'll now see as unstaged changes to files you never touched.
-- **Verify end-to-end, not just "doesn't error."** A green step that seeds the Counter node proves nothing about whether `apoc.lock.nodes()` works if nothing in that step reserves an id. Add an explicit verification step that reserves one, rather than trusting an unrelated step's green checkmark.
+- **Verify end-to-end, not just "doesn't error."** A green step proves nothing about a code path it never exercises (e.g. a CI step that starts a database but never builds the graph). Add an explicit step that runs the path you changed, rather than trusting an unrelated step's green checkmark.

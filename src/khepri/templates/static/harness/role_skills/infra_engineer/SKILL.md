@@ -11,7 +11,7 @@ tags: [git, github, ci, yaml, commit]
 - Editing a CI workflow YAML file (GitHub Actions, GitLab CI, etc.) whose `run:` steps embed a quoted script (python -c, inline heredocs).
 - Closing out GitHub issues/PRs from the CLI and confirming CI status before declaring a fix done.
 
-Identity, trailer, worktrees, pushing and PR categories are in AGENTS.md. The repo map, test commands, claim-folder invariants, local Neo4j and CI debugging are in `references/infra-guide.md`. How to build hooks and push guards: `references/hook-installers-and-push-guards.md`.
+Identity, trailer, worktrees, pushing and PR categories are in AGENTS.md. The repo map, test commands, claim-folder invariants, a local graph for testing and CI debugging are in `references/infra-guide.md`. How to build hooks and push guards: `references/hook-installers-and-push-guards.md`.
 
 ## Scope — do not overstep
 
@@ -75,7 +75,7 @@ In bash under `set -e`, `((x++))` returns exit status 1 when `x` is 0 (the arith
 
 ## Verify the call path, not just the dependency
 
-When a CI fix installs or enables a plugin (e.g. `NEO4J_PLUGINS='["apoc"]'`), check whether any existing CI step actually *calls* the plugin's code path. If nothing does, add an explicit verification step that calls the specific function and asserts its output. Reset any shared state the verification step creates so downstream steps start clean.
+When a CI fix installs or enables a plugin (e.g. a database server plugin), check whether any existing CI step actually *calls* the plugin's code path. If nothing does, add an explicit verification step that calls the specific function and asserts its output. Reset any shared state the verification step creates so downstream steps start clean.
 
 ## When a script's interface changes, fix every workflow that calls it
 
