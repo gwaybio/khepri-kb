@@ -132,6 +132,20 @@ Set `project.graph_backend` in `khepri.yaml` (or `khepri init --graph-backend`):
 
 Both are built from the same plan (`claims/accepted/` + `knowledge-graph/seeds/`) and run the same checks. Claim IDs never need the database: `khepri ids accept|reject` uses a local lock-guarded counter shared by every worktree.
 
+## PR-Agent review setup
+
+Generated repositories include `.github/workflows/pr-agent.yml`, an LLM code review of pull requests ([The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent), bring your own key). Until a key is configured the job passes with a warning, "PR-Agent not configured", and links back here. To turn it on:
+
+1. Get an API key. **Either** a Google AI Studio key (https://aistudio.google.com/apikey) **or** an Anthropic Console key (https://console.anthropic.com/settings/keys). If both are set, Gemini is used.
+2. In the disease repository go to **Settings → Secrets and variables → Actions → Secrets → New repository secret**. Name it `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` and paste the key. From the command line:
+   ```bash
+   gh secret set GEMINI_API_KEY --repo <owner>/<repo>      # prompts for the value
+   ```
+3. Optional: override the model with the repository **variables** `PR_AGENT_MODEL` (e.g. `anthropic/claude-sonnet-4-6`) and `PR_AGENT_FALLBACK_MODELS` (a JSON list).
+4. Test it: comment `/review` on an open PR, or add the `review` label.
+
+It runs automatically once when a non-draft PR from the same repository is opened or marked ready, and on demand via `/review`, `/improve`, `/describe` or `/ask` comments from owners, members and collaborators. Never on pushes or fork PRs. Reviewer instructions, including the repository's khepri invariants, are in `.pr_agent.toml`.
+
 ## Default Agent Roles
 
 | Role | Default Handle | Responsibility |
