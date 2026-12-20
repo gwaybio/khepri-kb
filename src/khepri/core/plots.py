@@ -6,6 +6,8 @@ import and run non-plotting code cleanly.
 """
 from __future__ import annotations
 
+from khepri.core.graph_builder import BuildError
+
 import csv
 import json
 import re
@@ -912,6 +914,9 @@ def generate_all_literature_plots(
             summary["graph"] = generate_graph_overview_figures(repo_root, cfg)
         except ImportError as exc:
             summary["graph"] = {"skipped": True, "reason": str(exc)}
+        except BuildError as exc:  # invalid claims: keep the previous figures, report, carry on
+            n = len(str(exc).splitlines())
+            summary["graph"] = {"skipped": True, "error": f"{n} problem(s) in the graph plan; run `khepri build-graph`"}
 
     if scope_drift:
         from khepri.core.scope_drift import generate_scope_drift_figure
