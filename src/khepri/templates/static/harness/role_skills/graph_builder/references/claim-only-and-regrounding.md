@@ -1,6 +1,6 @@
 # Claims without a triple and re-grounded claims
 
-## Claims without a triple
+## Claims without a triple (DESIGN.md A7, G4)
 The builder links the Claim to every entity in `related_nodes` with HAS_OBJECT and writes no summary edge, so the claim is not on any entity-to-entity edge. A claim with no triple cannot have a HAS_SUBJECT link (the build stops). Nothing to do per claim: the file is the record.
 
 ## Re-grounded claims

@@ -10,6 +10,9 @@ Dispatch, whatever your agent runtime:
 
 ## Killed or silent deliveries
 - A dispatch can be killed without the agent seeing it, or finish with empty output and still have produced work. Check `git log`/issue comments for evidence of work before assuming an agent is idle; resend marked "RESEND" and tell the agent to continue from wherever it is.
+- If your runtime refuses a send (a per-turn message or hop limit), do not retry in that turn: draft the message, tell the PI it is unsent, and send it at the start of the next turn the PI starts. When one turn must reach more agents than the limit allows, put the dispatches that unblock others first and FYI/retraction messages last; each send spends one hop whether or not a reply is expected.
+- A cancelled delivery that later reports `cancelled` is not a failure. If the cancel came too late (already delivered), send a short notify-only retraction.
+- A message that grants one agent permission to push to another agent's branch names the owner as a second recipient only when you intend to; if it is later cancelled, the owner needs the retraction too.
 - Before sending several tasks, batch each agent's instructions into ONE message.
 
 ## Spec-then-validator rollouts (a new rule that existing claims violate)

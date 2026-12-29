@@ -1,7 +1,7 @@
 # GitHub Actions Patterns
 
 ## Per-job concurrency groups
-A shared top-level `concurrency: group: ci-${{ github.ref }}` with `cancel-in-progress: true` cancels ALL jobs on a new push, so rapid pushes always cancel the slow job. Fix: remove the top-level block and add per-job `concurrency:` under each job's `runs-on:`:
+A shared top-level `concurrency: group: ci-${{ github.ref }}` with `cancel-in-progress: true` cancels ALL jobs on a new push. If one job is fast (~30s) and another is slow (~90s — e.g. a Docker image pull), rapid pushes always cancel the slow job. Fix: **remove the top-level concurrency block** and add per-job `concurrency:` under each job's `runs-on:`:
 
 ```yaml
 jobs:
@@ -10,10 +10,16 @@ jobs:
     concurrency:
       group: ci-validate-${{ github.ref }}
       cancel-in-progress: true
+
+  graph-health:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-graph-${{ github.ref }}
+      cancel-in-progress: true
 ```
 
 ## Caching a Docker image across runs
-Cache as a tar file, right after the step that sets the image tag in `$GITHUB_ENV`; the version in the cache key invalidates it on a bump:
+Pulling fresh each run adds ~60–120s. Cache as a tar file, right after the step that sets the image tag in `$GITHUB_ENV`; the version in the cache key invalidates it on a bump:
 
 ```yaml
 - uses: actions/cache@v4

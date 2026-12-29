@@ -24,7 +24,7 @@ Route immediately when a stage completes cleanly; do not ask {{pi_name}} whether
 | {{curator.name}} accepts claims | Hold for next graph rebuild (`uv run khepri build-graph`; {{graph_builder.name}} runs a dry run first, {{pi_name}} approves live apply) |
 | {{graph_builder.name}} rebuilds the graph | Dispatch {{statistician.name}} for claims with ≥ 3 independent supporting DOIs |
 | {{curator.name}} rejects (`rejection_class: structural`) | Dispatch {{grounder.name}} to re-ground after any schema fix lands |
-| {{curator.name}} rejects (`rejection_class: biological`) | Stop (only accepted claims enter the graph) |
+| {{curator.name}} rejects (`rejection_class: biological`) | Stop (only accepted claims enter the graph; DESIGN.md G5a) |
 | {{curator.name}} rejects for missing edge/node type | Open an `[{{infra_engineer.tag}}]` issue for the schema addition, then re-queue to {{grounder.name}} |
 | {{verifier.name}} returns `SUPPORTED` | Dispatch {{curator.name}} on supported claim IDs |
 | {{verifier.name}} returns `CONTRADICTED` | Hold disputed claim IDs only and surface to {{pi_name}} |

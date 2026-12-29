@@ -8,7 +8,7 @@ The procedure is in `SKILL.md`; this file holds the detail behind it.
 
 1. Ground each entity with the SRI Name Resolver and Node Normalizer (`SKILL.md`).
 2. Check whether the relationship already exists in RTX-KG2 — do this BEFORE writing `semantic_triple`. If it exists with many sources, that corroborates the claim and feeds {{statistician.name}}'s confidence scoring later.
-3. Before grounding a claim that touches the disease's core gene, survey what RTX-KG2 already holds around it for context.
+3. Before grounding a claim that touches the disease's core gene, survey what RTX-KG2 already holds around it (its one-hop edges) for context.
 
 ## Filling `semantic_triple` in the claim JSON
 
@@ -35,7 +35,7 @@ If no match is found, leave the ID field `null` and add a note in `notes`: `"cel
 
 ## Filling `related_nodes` — use HAS_SUBJECT / HAS_OBJECT
 
-`related_nodes` lists the entities the claim names, and each entry's `edge_type` is the link from the Claim node to that entity: `HAS_SUBJECT` for the triple's subject and `HAS_OBJECT` for every other entry. A claim with no triple gets `HAS_OBJECT` on every entry.
+`related_nodes` lists the entities the claim names, and each entry's `edge_type` is the link from the Claim node to that entity (DESIGN.md G2c): `HAS_SUBJECT` for the triple's subject and `HAS_OBJECT` for every other entry. A claim with no triple gets `HAS_OBJECT` on every entry.
 
 ```json
 "related_nodes": [
@@ -45,9 +45,9 @@ If no match is found, leave the ID field `null` and add a note in `notes`: `"cel
 ```
 
 Rules:
-- The subject and object of `semantic_triple` each get exactly one entry.
+- The subject and object of `semantic_triple` each get exactly one entry. The subject's `edge_type` is `HAS_SUBJECT`; the object's and any other entity's is `HAS_OBJECT`. Do not use `ABOUT` or `ASSOCIATED_WITH` (both retired).
 - **Do not** put biological predicates (`ENCODES`, `ACTIVATES`, `FOUND_IN`, ...) in `related_nodes`. The entity-to-entity edge comes from `semantic_triple.predicate`, not from this list.
-- Older rejected claim files may still carry `ABOUT` in `related_nodes`; do not copy that pattern into new claims.
+- Older rejected claim files may still carry `ABOUT` in `related_nodes` (the validator does not check `related_nodes[].edge_type`, so nothing catches it but you); do not copy that pattern into new claims.
 
 ## Validator requirements (run before every commit)
 
@@ -55,7 +55,7 @@ Rules:
 uv run khepri validate
 ```
 
-The validator runs three post-grounding checks the moment `semantic_triple` is present. All three must pass:
+The validator runs three post-grounding checks the moment `semantic_triple` is present. All three must pass or the claim is rejected:
 
 | Check | What it catches | Example failure |
 |-------|----------------|-----------------|
@@ -81,5 +81,5 @@ Only add this when the claim describes a molecular mechanism BEL can express cle
 4. **If a service times out or 5xxs**, retry once with a longer `timeout=`, then fall back to HGNC REST (genes), OLS (HPO/MONDO/GO), or ChEMBL (drugs). Don't block the whole claim on one grounding call — note the gap in `notes` and flag it on the issue.
 5. **Always record the ontology version used** in the claim's `notes` field — RTX-KG2 and ontology content drift over time and future audits need to know what you queried against.
 6. **Document, don't duplicate.** If RTX-KG2 already has the exact relationship the claim describes with many independent sources, note the PMIDs in `notes` — don't silently drop the claim. {{curator.name}} decides whether it's redundant.
-7. **Never put multiple CURIEs in one field** — `subject_id` and `object_id` must each be a single CURIE. If a claim involves multiple objects, write multiple claims (one per CURIE).
-8. **`UniProt:` vs `UniProtKB:`** — the canonical prefix is `UniProtKB:`.
+7. **Never put multiple CURIEs in one field** — `subject_id` and `object_id` must each be a single CURIE. If a claim involves multiple objects, write multiple claims (one per CURIE). The validator FAILs pipe-delimited values like `NCBIGene:672|NCBIGene:675`.
+8. **`UniProt:` vs `UniProtKB:`** — the canonical prefix is `UniProtKB:`. Both may resolve in RTX-KG2, but `UniProtKB:` is the OBO-compliant form.

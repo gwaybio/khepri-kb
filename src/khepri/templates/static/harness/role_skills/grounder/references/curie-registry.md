@@ -21,6 +21,19 @@ Grep `claims/accepted/` for an entity's existing CURIE before resolving it again
 | Cell type / tissue | `CL:` / `UBERON:` | |
 | Cell line | Cellosaurus `CVCL_` | |
 
+## Verified entities (extend as you resolve)
+
+Add each entity here once its CURIE is verified, with the cross-references and the caveats that tripped someone up (an obsolete or narrower MONDO term to avoid, a protein id that normalizes to the gene, a gene embedded in another gene's intron). Keep one table per kind; the example rows show the format.
+
+| Kind | Entity | CURIE | Cross-ref | Notes |
+|------|--------|-------|-----------|-------|
+| Gene | BRCA1 (human) | NCBIGene:672 | HGNC:1100 | UniProtKB:P38398 normalizes here |
+| Protein | BRCA1 protein | UniProtKB:P38398 | | type `biolink:Protein`; use when protein-level specificity matters |
+| Disease | breast cancer | MONDO:0007254 | | |
+| Phenotype | Autosomal dominant inheritance | HP:0000006 | | |
+
+For every gene that appears as the object of ACTIVATES/INHIBITS, record its protein-level equivalent (verified with the Node Normalizer, type `biolink:Protein`) next to the gene row; the same applies to non-human orthologs (record the species).
+
 ## Name Resolver taxon filtering
 
 The SRI Name Resolver returns all species. For human genes, filter by `NCBITaxon:9606` in the `taxa` field: the top hit for a gene symbol is often a non-human ortholog — always check taxon. Mouse: `NCBITaxon:10090`. Budding yeast: `NCBITaxon:559292` (S. cerevisiae S288C) or `NCBITaxon:4932`.

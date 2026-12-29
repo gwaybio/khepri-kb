@@ -1,0 +1,57 @@
+{
+  "pending_id": null,
+  "claim_id": "R0001",
+  "source_pmid": "PMID:28302823",
+  "source_doi": "DOI:10.1126/science.aam7344",
+  "source_title": "PARP inhibitors: Synthetic lethality in the clinic",
+  "source_year": 2017,
+  "status": "rejected",
+  "semantic_triple": {
+    "subject": "PARP1 (target of PARP inhibitors)",
+    "subject_id": "NCBIGene:142",
+    "predicate": "ASSOCIATED_WITH",
+    "object": "breast cancer",
+    "object_id": "MONDO:0007254"
+  },
+  "bel_notation": null,
+  "supporting_dois": [],
+  "confidence_score": null,
+  "claim_text": "Tumors arising in carriers of germline BRCA1 or BRCA2 mutations are sensitive to PARP inhibitors because of a specific DNA repair defect.",
+  "claim_type": "drug_response",
+  "evidence_strength": 3,
+  "evidence_type": "ECO:0000179",
+  "notes": "Test fixture (khepri claim-validation harness). Statement made by a review summarising preclinical and clinical studies; not independent of the cited primary studies. Grounded with the retired ASSOCIATED_WITH predicate (PARP inhibitor class, no single drug CURIE).",
+  "independence_flags": [
+    "secondary citation via review PMID 28302823"
+  ],
+  "related_nodes": [
+    {
+      "label": "Gene",
+      "identifier": "NCBIGene:142",
+      "edge_type": "HAS_SUBJECT"
+    },
+    {
+      "label": "Disease",
+      "identifier": "MONDO:0007254",
+      "edge_type": "HAS_OBJECT"
+    }
+  ],
+  "source_quote": "Tumors arising in patients who carry germline mutations in either BRCA1 or BRCA2 are sensitive to PARPi because they have a specific type of DNA repair defect.",
+  "source_date": "2017-03-17",
+  "curation_history": [
+    {
+      "event": "extracted",
+      "date": "2026-11-20",
+      "agent": "extractor"
+    },
+    {
+      "event": "rejected",
+      "date": "2026-11-21",
+      "agent": "curator",
+      "rejection_class": "structural",
+      "reason": "Extracted from a review article, not primary literature. Review-sourced claims are secondary citations; read the primary papers instead."
+    }
+  ],
+  "agent_type": "text_mining_agent",
+  "knowledge_level": "observation"
+}

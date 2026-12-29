@@ -10,6 +10,7 @@ reviewed as prose rather than Python string literals:
     harness/souls/<role>.md                    -> .hermes/profiles/<handle>/SOUL.md
     harness/role_skills/<role>/SKILL.md        -> .hermes/agentic_harness/skills/role_skills/<handle>/<skill>/SKILL.md
     harness/role_skills/<role>/references/*.md -> .../role_skills/<handle>/<skill>/references/*.md
+    harness/agent_skills/<role>/<base>/**.md   -> .hermes/agentic_harness/skills/agent_skills/<handle>/<slug>-<base>/**.md
 
 Placeholders: ``{{slug}} {{github_repo}} {{bot_domain}} {{pi_name}} {{pi_email}} {{pi_github}}
 {{coauthor_trailer}} {{disease}} {{disease_short}} {{mondo_id}}``, and for every role key R:
@@ -168,6 +169,23 @@ def iter_role_skill_files(role: str, cfg: KhepriConfig) -> Iterator[tuple[Path, 
     for src in sorted(p for p in src_dir.rglob("*.md") if p.is_file()):
         rel = src.relative_to(src_dir)
         yield dest_dir / rel, render(src.read_text(encoding="utf-8"), cfg, source=str(src.relative_to(HARNESS_DIR)))
+
+
+def iter_agent_skill_files(role: str, cfg: KhepriConfig) -> Iterator[tuple[Path, str]]:
+    """Yield (destination, rendered text) for the generated agent skills of one role, if any.
+
+    Upstream keeps a few per-agent skills (e.g. the orchestrator's harness-changes skill) next to
+    the agent skills agents write themselves; only the directories khepri ships are generated.
+    """
+    root = HARNESS_DIR / "agent_skills" / role
+    if not root.is_dir():
+        return
+    agent = cfg.agent(role)
+    for skill_dir in sorted(d for d in root.iterdir() if d.is_dir()):
+        dest_dir = SKILLS_REL / "agent_skills" / agent.handle / f"{cfg.project.slug}-{skill_dir.name}"
+        for src in sorted(p for p in skill_dir.rglob("*.md") if p.is_file()):
+            yield dest_dir / src.relative_to(skill_dir), render(
+                src.read_text(encoding="utf-8"), cfg, source=str(src.relative_to(HARNESS_DIR)))
 
 
 def render_skills_json(cfg: KhepriConfig) -> str:

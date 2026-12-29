@@ -5,7 +5,7 @@ description: Use when building or checking the {{graph.name}} graph from claims.
 
 # Building the graph ({{slug}})
 
-The graph is a derived view. `uv run khepri build-graph` rebuilds it in full from the seeds (`knowledge-graph/seeds/0*.cypher`) and `claims/accepted/*.json`, deterministically ({{graph.name}} backend, set by `project.graph_backend` in `khepri.yaml`). There is no incremental writer, no per-claim write and no migration step. Only accepted claims enter the graph; a rejected claim stays in `claims/rejected/`. Entity nodes are keyed on the CURIE in `id`. To change the graph, change the seeds or the claim files and rebuild; never write to the graph by hand.
+The graph is a derived view (DESIGN.md G1, G9). `uv run khepri build-graph` rebuilds it in full from the seeds (`knowledge-graph/seeds/0*.cypher`) and `claims/accepted/*.json`, deterministically ({{graph.name}} backend, set by `project.graph_backend` in `khepri.yaml`). There is no incremental writer, no per-claim write and no migration step. Only accepted claims enter the graph (G5a); a rejected claim stays in `claims/rejected/`. Entity nodes are keyed on the CURIE in `id` (G3a). To change the graph, change the seeds or the claim files and rebuild; never write to the graph by hand.
 
 ## Per-task setup
 - Work as AGENTS.md says (worktree, identity, explicit refspec, `[{{graph_builder.name}}]` comments).
@@ -29,6 +29,7 @@ Rebase branches with `git rebase --onto origin/main <old base> <branch>` and pus
 When the user says they do not see why a file matters, add a module docstring covering WHY it exists (the drift or problem), WHAT it does, what it deliberately does NOT do, and safety; comment each function and write step. Comments only, no behaviour change; re-run tests after.
 
 ## Pitfalls
+- When node labels, edge types or Cypher patterns change, check schema parity across the backends (Neo4j schema files and the LadybugDB tables built from the same plan) together with {{infra_engineer.name}}.
 - A `cd` into a worktree that fails inside a `&&` chain lets later `cp`/`git` commands run in the shared checkout: verify `pwd` and `git status` there after any failed step, and undo strays.
 - A worktree you thought stale may hold uncommitted drafts from an earlier interrupted attempt: inspect (and copy aside) before `worktree remove --force`.
 - If a task asks for work already done and pushed, verify state (main head, claim files, live graph read-only) and report instead of redoing it.

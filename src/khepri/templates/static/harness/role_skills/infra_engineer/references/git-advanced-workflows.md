@@ -36,7 +36,7 @@ Classify each staged path by comparing `git rev-parse :<path>` with `git rev-par
 Re-base each open branch with `git rebase --onto origin/main <old main tip the branch was cut from> <branch>` and push with `--force-with-lease=<branch>:<old branch sha>`; never merge main into it (that drags the old and new histories together). Prove the PR scope with `git diff --name-only origin/main...<branch>` and state the file list on the PR.
 
 ## Closing a PR branch after squash merge
-`gh pr merge --delete-branch` removes a worktree and force-deletes the local branch: compare `git rev-parse <branch>` with `headRefOid` first, and confirm `state` is `MERGED` before deleting the remote branch. A squash merge leaves your commits outside main so `-d` refuses; once merged and the tip equals `headRefOid`, `git branch -D`.
+`gh pr merge --delete-branch` removes a worktree and force-deletes the local branch: compare `git rev-parse <branch>` with `headRefOid` first, confirm `state` is `MERGED` before deleting the remote branch, and repeat the comparison right before `git branch -D`. A squash merge leaves your commits outside main so `-d` refuses; once merged and the tip equals `headRefOid`, `git branch -D`.
 
 A follow-up pushed to a PR branch after the squash merge is NOT on main: check `git merge-base --is-ancestor <sha> origin/main` and diff content; carry it in a new PR from fresh `origin/main` (cherry-pick -n).
 
