@@ -74,7 +74,7 @@ def test_every_file_parses_and_is_generic(backend: str) -> None:
 def test_issue_template_set_and_verifier_toggle() -> None:
     names = {Path(d).name for d, _ in rf.github_automation_files(_cfg()) if "ISSUE_TEMPLATE" in d}
     assert names == {"paper_read.yml", "claim.yml", "curation.yml", "engineering.yml",
-                     "graph_task.yml", "verification.yml"}
+                     "graph_task.yml", "question.yml", "verification.yml"}
     without = {Path(d).name for d, _ in rf.github_automation_files(_cfg(include_verifier=False))}
     assert "verification.yml" not in without
     claim = yaml.safe_load(rf.render_issue_template_claim(_cfg(include_verifier=False)))

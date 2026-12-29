@@ -53,14 +53,21 @@ DEFAULT_ROLES: list[dict[str, str]] = [
         "name": "Statistician",
         "handle": "statistician",
         "tag": "STATISTICIAN",
-        "description": "Scores publication bias and independent-DOI confidence (PET-PEESE / RoBMA-PSMA)",
+        "description": "Derives evidence-graded Assertions with scope and categorical verdicts from accepted claims",
+    },
+    {
+        "role": "assertion_curator",
+        "name": "Assertion Curator",
+        "handle": "assertion-curator",
+        "tag": "ASSERTION_CURATOR",
+        "description": "Independently curates derived Assertions (accept, return, reject, deduplicate)",
     },
     {
         "role": "graph_builder",
         "name": "Graph Builder",
         "handle": "graph-builder",
         "tag": "GRAPH",
-        "description": "Deterministically rebuilds and validates the Neo4j knowledge graph from accepted claims and seeds",
+        "description": "Deterministically rebuilds and validates the LadybugDB knowledge graph from accepted claims, assertions, and seeds",
     },
     {
         "role": "infra_engineer",

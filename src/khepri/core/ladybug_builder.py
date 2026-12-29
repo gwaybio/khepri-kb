@@ -449,7 +449,10 @@ def _copy_rows(
                     v = None
                 cells.append(_csv_cell(v))
             fh.write(",".join(cells) + "\n")
-    opts = (rel_opts + ", " if rel_opts else "") + "HEADER=true, PARALLEL=false"
+    opts = (
+        (rel_opts + ", " if rel_opts else "")
+        + "HEADER=true, PARALLEL=false, DELIM=',', QUOTE='\"', ESCAPE='\"', AUTO_DETECT=false"
+    )
     conn.execute(f"COPY {table} FROM '{p.as_posix()}' ({opts})")
     for key, col, val in deferred:
         conn.execute(f"MATCH (n:{table} {{{pk}: $k}}) SET n.{col} = $v", {"k": key, "v": val})
@@ -545,7 +548,10 @@ def apply_plan(conn: Any, plan: dict[str, Any], layout: dict[str, Any], csv_dir:
             for a, b in pairs:
                 fh.write(f"{_csv_cell(a)},{_csv_cell(b)}\n")
         opts = f"from='Claim', to='{to_label}', " if rels[rtype]["group"] else ""
-        conn.execute(f"COPY {rtype} FROM '{p.as_posix()}' ({opts}HEADER=true, PARALLEL=false)")
+        conn.execute(
+            f"COPY {rtype} FROM '{p.as_posix()}' "
+            f"({opts}HEADER=true, PARALLEL=false, DELIM=',', QUOTE='\"', ESCAPE='\"', AUTO_DETECT=false)"
+        )
 
     copy_rel("EXTRACTED_FROM", "Publication", [(c["claim_id"], c["pmid"]) for c in plan["claims"]], "")
     grouped: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
@@ -570,6 +576,13 @@ def apply_plan(conn: Any, plan: dict[str, Any], layout: dict[str, Any], csv_dir:
             props = {"biolink_predicate": spec["biolink_predicate"], **(spec.get("qualifier_slots") or {})}
             sets = ", ".join(f"r.{k} = $p_{k}" for k in props)
             conn.execute(f"MATCH ()-[r:{pred}]->() SET {sets}", {f"p_{k}": v for k, v in props.items()})
+
+    # 9. Accepted Assertions (Assertion nodes + CITES_CLAIM + SUPERSEDES edges)
+    assertion_plan = plan.get("assertion_plan")
+    if assertion_plan is not None:
+        from khepri.core.assertion_graph import apply_assertion_plan_ladybug
+
+        rep["assertions"] = apply_assertion_plan_ladybug(conn, assertion_plan)
     return rep
 
 
@@ -677,6 +690,12 @@ def verify_graph(conn: Any, plan: dict[str, Any]) -> list[tuple[str, bool, str]]
         all(ctr.get(k, -1) >= v for k, v in plan["counters"].items()),
         str(ctr),
     )
+    assertion_plan = plan.get("assertion_plan")
+    if assertion_plan and assertion_plan.get("nodes"):
+        n_a = _scalar(conn, "MATCH (a:Assertion) RETURN count(a)") if "Assertion" in tables else 0
+        add("Assertion nodes equal accepted files", n_a == len(assertion_plan["nodes"]), f"{n_a}")
+        n_cc = _scalar(conn, "MATCH (:Assertion)-[r:CITES_CLAIM]->(:Claim) RETURN count(r)") if "CITES_CLAIM" in rel_tables else 0
+        add("CITES_CLAIM edges match assertion arguments", n_cc == len(assertion_plan["cites_edges"]), f"{n_cc}")
     return res
 
 
@@ -711,8 +730,11 @@ def graph_counts(conn: Any) -> dict[str, Any]:
 
 
 def _prepare(repo_root: Path, validate: bool) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    from khepri.core.assertion_graph import load_accepted_assertions, make_assertion_plan
+
     inp = load_inputs(repo_root, validate=validate)
     plan = make_plan(inp)
+    plan["assertion_plan"] = make_assertion_plan(load_accepted_assertions(repo_root))
     return inp, plan, schema_layout(plan, inp)
 
 

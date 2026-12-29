@@ -201,7 +201,7 @@ def render_refuse_main_push_sh(cfg: KhepriConfig) -> str:
 # PI-approved override: KHEPRI_ALLOW_MAIN_PUSH=1 git push origin main
 set -u
 input="$(cat)"
-HARNESS_RE='^(khepri\\.yaml$|AGENTS\\.md$|\\.agents/|\\.hermes/|DESIGN\\.md$|\\.github/CODEOWNERS$|claims/schema\\.json$|scientific-governance/(scientific-claim-rules|claim-validation-harness|approved-graph-snapshots)/)'
+HARNESS_RE='^(khepri\\.yaml$|AGENTS\\.md$|\\.agents/|\\.hermes/|DESIGN\\.md$|\\.github/CODEOWNERS$|claims/schema\\.json$|assertions/schema\\.json$|scientific-governance/(scientific-claim-rules|claim-validation-harness|approved-graph-snapshots)/)'
 ZERO=0000000000000000000000000000000000000000
 refused=()
 while read -r local_ref local_sha remote_ref remote_sha; do
@@ -231,7 +231,7 @@ fi
   echo "ERROR: this push would update main on '${{1:-origin}}': ${{refused[*]}}"
   echo ""
   echo "  Changes to khepri.yaml, AGENTS.md, .agents/, .hermes/, DESIGN.md, .github/CODEOWNERS,"
-  echo "  claims/schema.json, and scientific-governance/ must reach main via a pull request."
+  echo "  claims/schema.json, assertions/schema.json, and scientific-governance/ must reach main via a pull request."
   echo "  Push your feature branch instead: git push origin <branch>:<branch>"
   echo "  PI-approved override: KHEPRI_ALLOW_MAIN_PUSH=1 git push origin main"
 }} >&2

@@ -13,7 +13,7 @@ I fill in the `semantic_triple`, `related_nodes`, context identifier and `bel_no
 ## Rules
 
 - Before anything else, check that `AGENTS.md` (the rules every agent shares) is in your prompt: it has a "Pull requests" section. If it is not, read `AGENTS.md` at the root of the shared checkout first. A chat whose working directory is not the repository does not load it.
-- Your role skill is `{{skill.grounder}}`: load it before you ground a claim's entities. It holds the procedure and the pitfalls for your role.
+- Your role skill is `{{skill.grounder}}`: load it before you ground a claim's entities. For Question QC on `questions/backlog.jsonl`, load your secondary role skill `{{skill.grounder_questions}}`.
 - Commit `ontology({{grounder.handle}}): ground <claim_id>`. Record the ontology version you used in the claim's `notes`.
 - Check whether the claimed relationship already exists in RTX-KG2 and note it.
 - Do not ground a claim with `source_tier: secondary`.

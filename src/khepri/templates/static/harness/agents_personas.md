@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: Bridge Antigravity (agy, IDE, /swarm, subagents, workflows) to {{slug}}'s 9 agent personas, souls, and role skills for both single-agent runs and orchestrator-style multi-agent orchestration.
+description: Bridge Antigravity (agy, IDE, /swarm, subagents, workflows) to {{slug}}'s 10 agent personas, souls, and role skills for both single-agent runs and orchestrator-style multi-agent orchestration.
 ---
 
 # Agent Personas & Swarm Bridge for Antigravity
@@ -15,10 +15,11 @@ This repository is runtime-agnostic: its canonical agent definitions live in `.h
 |---|---|---|---|---|
 | `{{orchestrator.handle}}` | {{orchestrator.name}} | Orchestrator | `.hermes/profiles/{{orchestrator.handle}}/SOUL.md` | `{{skill.orchestrator}}` |
 | `{{extractor.handle}}` | {{extractor.name}} | Literature extraction (FETA Stage 1) | `.hermes/profiles/{{extractor.handle}}/SOUL.md` | `{{skill.extractor}}` |
-| `{{grounder.handle}}` | {{grounder.name}} | Ontology / CURIE grounding (FETA Stage 2) | `.hermes/profiles/{{grounder.handle}}/SOUL.md` | `{{skill.grounder}}` |
+| `{{grounder.handle}}` | {{grounder.name}} | Ontology / CURIE grounding (FETA Stage 2) & Question QC | `.hermes/profiles/{{grounder.handle}}/SOUL.md` | `{{skill.grounder}}`, `{{skill.grounder_questions}}` |
 | `{{verifier.handle}}` | {{verifier.name}} | Deep fact-checking | `.hermes/profiles/{{verifier.handle}}/SOUL.md` | `{{skill.verifier}}` |
-| `{{statistician.handle}}` | {{statistician.name}} | Publication bias & confidence scoring | `.hermes/profiles/{{statistician.handle}}/SOUL.md` | `{{skill.statistician}}` |
+| `{{statistician.handle}}` | {{statistician.name}} | Assertions from accepted claims | `.hermes/profiles/{{statistician.handle}}/SOUL.md` | `{{skill.statistician}}` |
 | `{{curator.handle}}` | {{curator.name}} | PI-level claim curation | `.hermes/profiles/{{curator.handle}}/SOUL.md` | `{{skill.curator}}` |
+| `{{assertion_curator.handle}}` | {{assertion_curator.name}} | Assertion curation | `.hermes/profiles/{{assertion_curator.handle}}/SOUL.md` | `{{skill.assertion_curator}}` |
 | `{{graph_builder.handle}}` | {{graph_builder.name}} | {{graph.name}} knowledge graph builds | `.hermes/profiles/{{graph_builder.handle}}/SOUL.md` | `{{skill.graph_builder}}` |
 | `{{infra_engineer.handle}}` | {{infra_engineer.name}} | Scientific infra, validators, seeds | `.hermes/profiles/{{infra_engineer.handle}}/SOUL.md` | `{{skill.infra_engineer}}` |
 | `{{devops.handle}}` | {{devops.name}} | GitHub / DevOps / agentic harness | `.hermes/profiles/{{devops.handle}}/SOUL.md` | `{{skill.devops}}` |
