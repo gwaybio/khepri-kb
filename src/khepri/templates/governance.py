@@ -1413,3 +1413,441 @@ Within one claim, each `related_nodes` identifier may appear only once (`related
 - **Sequential claim IDs (`claims/schema.json`):** Permanent IDs accept 4 or more digits (`^[CR][0-9]{{4,}}$`, zero-padded to at least 4: `C0001`–`C9999`, `C10000+`, and `R0001`–`R9999`, `R10000+`), with `resurrected_from` matching `^R[0-9]{{4,}}$`.
 - **Historical `source_year` (`claims/schema.json`):** `source_year` minimum is `>= 1880` so foundational nineteenth-century literature validates cleanly.
 """
+
+
+def render_assertion_schema(cfg: KhepriConfig) -> str:
+    """Render `assertions/schema.json` for second-order scientific Assertions."""
+    stat = cfg.agent("statistician")
+    acur = cfg.agent("assertion_curator")
+    schema = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": f"https://github.com/{cfg.project.github_repo}/blob/main/assertions/schema.json",
+        "title": f"{cfg.project.slug} Assertion Record",
+        "description": (
+            f"Second-order scientific conclusion derived by {stat.name} from accepted claims "
+            f"and curated by {acur.name}."
+        ),
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "schema_version",
+            "assertion_id",
+            "status",
+            "question",
+            "statement",
+            "scope",
+            "verdict",
+            "independent_study_count",
+            "argument",
+            "still_open",
+            "derivation",
+            "curation_history",
+        ],
+        "properties": {
+            "schema_version": {"type": "string", "const": "1.0.0"},
+            "assertion_id": {
+                "type": "string",
+                "pattern": "^(pending_[0-9a-f]{8}|A\\d{4,}|AR\\d{4,})$",
+                "description": "Software-assigned ID: pending_<8hex> for drafts, A0001+ for accepted, AR0001+ for rejected.",
+            },
+            "status": {
+                "type": "string",
+                "enum": ["pending", "accepted", "rejected", "superseded"],
+            },
+            "question": {
+                "type": "string",
+                "minLength": 10,
+                "description": "One-sentence scientific question naming population/system and outcome.",
+            },
+            "statement": {
+                "type": "string",
+                "minLength": 15,
+                "description": "Bounded conclusion in 1-2 sentences carrying its own limits.",
+            },
+            "scope": {
+                "type": "string",
+                "minLength": 10,
+                "description": "Explicitly states where the conclusion applies and where it does not.",
+            },
+            "verdict": {
+                "type": "string",
+                "enum": ["established", "supported", "conflicting", "refuted", "insufficient"],
+            },
+            "independent_study_count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Number of genuinely independent studies behind the verdict (not claims or papers).",
+            },
+            "argument": {
+                "type": "array",
+                "description": "Structured evidence items combining accepted claims toward the conclusion.",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["claim_id", "role", "contribution"],
+                    "properties": {
+                        "claim_id": {"type": "string", "pattern": "^C\\d{4,}$"},
+                        "role": {
+                            "type": "string",
+                            "enum": ["supports", "challenges", "qualifies", "context"],
+                        },
+                        "contribution": {"type": "string", "minLength": 8},
+                    },
+                },
+            },
+            "still_open": {
+                "type": "string",
+                "minLength": 5,
+                "description": "Explanations that remain open and what evidence would settle them.",
+            },
+            "derivation": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["trigger", "corpus_commit", "tools_run", "claims_read"],
+                "properties": {
+                    "trigger": {
+                        "type": "string",
+                        "enum": [
+                            "asked_pi",
+                            "asked_orchestrator",
+                            "asked_user",
+                            "paper_discussion",
+                            "corpus_disagreement",
+                            "claim_update",
+                        ],
+                    },
+                    "source_issue": {"type": ["integer", "null"], "minimum": 1},
+                    "corpus_commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+                    "question_curies": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.:-]+$",
+                        },
+                    },
+                    "tools_run": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["method", "purpose", "args", "returned_claim_ids"],
+                            "properties": {
+                                "method": {
+                                    "type": "string",
+                                    "enum": ["search", "text", "entities", "study", "paths", "similar", "cluster"],
+                                },
+                                "purpose": {
+                                    "type": "string",
+                                    "enum": ["primary", "counter_search", "follow_up"],
+                                },
+                                "args": {"type": "object"},
+                                "returned_claim_ids": {
+                                    "type": "array",
+                                    "items": {"type": "string", "pattern": "^C\\d{4,}$"},
+                                },
+                                "truncated": {"type": "boolean"},
+                            },
+                        },
+                    },
+                    "claims_read": {
+                        "type": "array",
+                        "items": {"type": "string", "pattern": "^C\\d{4,}$"},
+                        "uniqueItems": True,
+                    },
+                },
+            },
+            "curation_history": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["event", "agent", "date"],
+                    "properties": {
+                        "event": {
+                            "type": "string",
+                            "enum": ["proposed", "returned", "revised", "accepted", "rejected", "superseded"],
+                        },
+                        "agent": {"type": "string", "minLength": 2},
+                        "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+                        "note": {"type": "string"},
+                    },
+                },
+            },
+            "supersedes": {"type": ["string", "null"], "pattern": "^A\\d{4,}$"},
+            "superseded_by": {"type": ["string", "null"], "pattern": "^A\\d{4,}$"},
+            "notes": {"type": ["string", "null"]},
+        },
+    }
+    return json.dumps(schema, indent=2) + "\n"
+
+
+def render_assertion_contract(cfg: KhepriConfig) -> str:
+    """Render `scientific-governance/scientific-claim-rules/assertion_contract.yaml`."""
+    return f"""# Human-owned scientific governance contract for {cfg.project.slug} Assertions.
+# Changes to this file require a PR and PI approval (see AGENTS.md & .github/CODEOWNERS).
+schema_version: "1.0.0"
+
+object_type: "Assertion"
+counting_rule: "Count genuinely independent studies (independent cohorts, labs, datasets), never raw claim count or paper count."
+
+verdicts:
+  established:
+    description: "Replicated in genuinely independent studies with no unexplained contrary evidence."
+    min_independent_studies: 2
+    min_supports_claims: 2
+    allow_unexplained_challenges: false
+  supported:
+    description: "More than one independent study agrees (or a single strong scoped study with limits explicitly named)."
+    min_independent_studies: 1
+    min_supports_claims: 1
+  conflicting:
+    description: "Credible evidence on both sides, with the difference explained rather than averaged."
+    min_independent_studies: 2
+    min_supports_claims: 1
+    min_challenges_claims: 1
+  refuted:
+    description: "The weight of the evidence is against the proposition."
+    min_independent_studies: 1
+    min_challenges_claims: 1
+  insufficient:
+    description: "Too little, or too dependent, evidence to answer the question; honest gap result."
+    min_independent_studies: 0
+    requires_still_open: true
+
+evidence_roles:
+  - supports
+  - challenges
+  - qualifies
+  - context
+
+triggers:
+  - asked_pi
+  - asked_orchestrator
+  - asked_user
+  - paper_discussion
+  - corpus_disagreement
+  - claim_update
+
+lifecycle_statuses:
+  - pending
+  - accepted
+  - rejected
+  - superseded
+
+curation_events:
+  - proposed
+  - returned
+  - revised
+  - accepted
+  - rejected
+  - superseded
+
+id_patterns:
+  pending: "^pending_[0-9a-f]{{8}}$"
+  accepted: "^A\\\\d{{4,}}$"
+  rejected: "^AR\\\\d{{4,}}$"
+
+folder_layout:
+  pending: "assertions/pending/pending_<8hex>.json"
+  accepted: "assertions/accepted/<verdict>/A####.json"
+  rejected: "assertions/rejected/AR####.json"
+  require_accepted_verdict_subfolder: true
+
+retrieval_requirements:
+  required_primary_method: "search"
+  allowed_methods:
+    - search
+    - text
+    - entities
+    - study
+    - paths
+    - similar
+    - cluster
+  allowed_purposes:
+    - primary
+    - counter_search
+    - follow_up
+  require_counter_search: true
+  require_usable_primary_results_for_non_insufficient: true
+  min_distinct_searches_if_empty: 2
+
+prohibitions:
+  forbid_confidence_score: true
+  forbid_unverified_pmids: true
+  require_all_cited_claims_accepted_at_commit: true
+  require_all_cited_claims_in_claims_read: true
+"""
+
+
+def render_question_schema(cfg: KhepriConfig) -> str:
+    """Render `questions/schema.json` for mined & curated scientific questions."""
+    ext = cfg.agent("extractor")
+    gnd = cfg.agent("grounder")
+    schema = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": f"https://github.com/{cfg.project.github_repo}/blob/main/questions/schema.json",
+        "title": f"{cfg.project.slug} Mined Scientific Question Record",
+        "description": (
+            f"Candidate {cfg.disease.short_name} scientific question mined from a paper Discussion/Conclusion, "
+            "corpus disagreement, or user/PI prompt for the Assertion queue."
+        ),
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "question_id",
+            "question",
+            "source_pmid",
+            "source_year",
+            "discussion_quote",
+            "trigger",
+            "status",
+            "github_issue",
+            "created_date",
+        ],
+        "properties": {
+            "question_id": {
+                "type": "string",
+                "pattern": "^(?:[Qq]_[0-9a-f]{8}|Q\\d{4,})$",
+                "description": "Deterministic candidate question ID (Q_<8hex>, q_<8hex>, or canonical Q0001).",
+            },
+            "question": {
+                "type": "string",
+                "minLength": 10,
+                "description": f"Specific, well-formed {cfg.disease.short_name} scientific question.",
+            },
+            "source_pmid": {
+                "type": ["string", "null"],
+                "pattern": "^(PMID:)?\\d{5,9}$",
+                "description": "PubMed ID of the originating paper (null for non-paper triggers).",
+            },
+            "source_year": {
+                "type": ["integer", "null"],
+                "minimum": 1900,
+                "maximum": 2100,
+                "description": "Publication year of the originating paper (null if unavailable).",
+            },
+            "source_issue": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": f"Originating [{ext.tag}] paper GitHub issue number, or null if not from an issue.",
+            },
+            "discussion_quote": {
+                "type": ["string", "null"],
+                "description": "Verbatim quote from the paper Discussion or Conclusion motivating the question.",
+            },
+            "trigger": {
+                "type": "string",
+                "enum": [
+                    "paper_discussion",
+                    "corpus_disagreement",
+                    "asked_pi",
+                    "asked_user",
+                    "asked_orchestrator",
+                ],
+            },
+            "status": {
+                "type": "string",
+                "enum": [
+                    "raw",
+                    "ready",
+                    "merged",
+                    "dropped",
+                    "candidate",
+                    "pending",
+                    "queued",
+                    "duplicate",
+                    "rejected",
+                ],
+            },
+            "github_issue": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "GitHub [QUESTION] issue number once queued, or null while unqueued.",
+            },
+            "created_date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "ISO-8601 date (YYYY-MM-DD) when the candidate was recorded.",
+            },
+            "target_entities": {
+                "type": ["array", "null"],
+                "description": "Ontology-grounded target entities referenced by the question.",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["name", "curie", "label"],
+                    "properties": {
+                        "name": {"type": "string", "minLength": 1},
+                        "curie": {"type": ["string", "null"]},
+                        "label": {"type": ["string", "null"]},
+                    },
+                },
+            },
+            "merged_into": {
+                "type": ["string", "null"],
+                "pattern": "^(?:[Qq]_[0-9a-f]{8}|Q\\d{4,})$",
+            },
+            "merged_sources": {
+                "type": ["array", "null"],
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "source_pmid": {"type": ["string", "null"], "pattern": "^(PMID:)?\\d{5,9}$"},
+                        "source_issue": {"type": ["integer", "null"], "minimum": 1},
+                        "discussion_quote": {"type": ["string", "null"]},
+                        "source_year": {"type": ["integer", "null"], "minimum": 1900, "maximum": 2100},
+                    },
+                },
+            },
+            "split_from": {
+                "type": ["string", "null"],
+                "pattern": "^(?:[Qq]_[0-9a-f]{8}|Q\\d{4,})$",
+            },
+            "drop_reason": {"type": ["string", "null"]},
+            "corpus_claim_count": {"type": ["integer", "null"], "minimum": 0},
+            "corpus_pmid_count": {"type": ["integer", "null"], "minimum": 0},
+            "curated_by": {
+                "type": ["string", "null"],
+                "description": f"Agent or person who performed QC/grounding/dedup (e.g. '{gnd.handle}').",
+            },
+            "curated_date": {
+                "type": ["string", "null"],
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            },
+            "assertion_id": {"type": ["string", "null"]},
+            "contributor_name": {"type": ["string", "null"]},
+            "contributor_credentials": {"type": ["string", "null"]},
+            "context": {"type": ["string", "null"]},
+        },
+    }
+    return json.dumps(schema, indent=2) + "\n"
+
+
+def render_questions_readme(cfg: KhepriConfig) -> str:
+    """Render `questions/README.md`."""
+    ext = cfg.agent("extractor")
+    gnd = cfg.agent("grounder")
+    stat = cfg.agent("statistician")
+    acur = cfg.agent("assertion_curator")
+    return f"""# Scientific Question Backlog (`questions/`)
+
+`questions/backlog.jsonl` is the git-native, schema-validated backlog of open scientific questions for **{cfg.disease.name} ({cfg.disease.short_name})**.
+
+## Pipeline
+
+1. **Mining ({ext.name}):** Extracts open questions from paper Discussion/Conclusion sections (or `[QUESTION]` GitHub issues) as `status: "raw"` rows with verbatim `discussion_quote` provenance.
+2. **Question QC ({gnd.name}):** Grounds `target_entities` to ontology CURIEs, deduplicates near-duplicates (`status: "merged"` with `merged_sources`), splits compound questions, drops fluff, and computes corpus readiness (`corpus_claim_count`, `corpus_pmid_count`) to promote rows to `status: "ready"`.
+3. **Assertion Synthesis ({stat.name} -> {acur.name}):** Ready questions with sufficient corpus support enter the Assertion pipeline (`assertions/pending/` -> `assertions/accepted/<verdict>/A####.json`).
+
+## Validation & CLI
+
+```bash
+uv run khepri questions validate-backlog
+uv run khepri questions score-readiness
+```
+"""
+
+

@@ -68,6 +68,7 @@ literature/paywalled_pdfs/
 *.lbug
 *.lbug.*
 claims/.khepri-claim-counters.*
+assertions/.khepri_assertion_*
 .khepri/proposed/
 .khepri/backup/
 """
@@ -81,6 +82,7 @@ def render_codeowners(cfg: KhepriConfig) -> str:
 /DESIGN.md                                        {owner}
 /.github/CODEOWNERS                               {owner}
 /claims/schema.json                               {owner}
+/assertions/schema.json                           {owner}
 /scientific-governance/scientific-claim-rules/    {owner}
 /scientific-governance/claim-validation-harness/  {owner}
 /scientific-governance/approved-graph-snapshots/  {owner}
@@ -127,6 +129,7 @@ def render_readme_md(cfg: KhepriConfig) -> str:
     cur = cfg.agent("curator")
     gb = cfg.agent("graph_builder")
     stat = cfg.agent("statistician")
+    acur = cfg.agent("assertion_curator")
     orch = cfg.agent("orchestrator")
 
     summary = (
@@ -189,8 +192,18 @@ GitHub issues, isolated git worktrees, and CI validators as a formal engineering
 2. **Adversarial verification & curation:** **{ver.name}** audits flagged claims read-only against
    primary sources; **{cur.name}** assigns permanent `C####` (accepted) or `R####` (rejected) IDs.
 3. **Deterministic graph construction:** **{gb.name}** rebuilds the {_graph_link(cfg)} graph
-   from `claims/accepted/` so claim JSON files remain the sole source of truth,
-   while **{stat.name}** scores publication bias and independent replication.
+   from `claims/accepted/` and `assertions/accepted/` so JSON files remain the sole source of truth.
+4. **Second-order Assertions & Question QC:** **{stat.name}** synthesizes accepted claims into
+   scoped, verdict-graded Assertions (`established`, `supported`, `conflicting`, `refuted`,
+   `insufficient`), and **{acur.name}** independently curates them.
+
+### Assertions
+
+<!-- ASSERTION_STATS_START -->
+| ✅ Accepted Assertions | 🏛️ Established | 👍 Supported | ⚖️ Conflicting | 🚫 Refuted | 🔍 Insufficient | ⏳ Pending |
+|:----------------------:|:--------------:|:------------:|:--------------:|:----------:|:---------------:|:----------:|
+| 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+<!-- ASSERTION_STATS_END -->
 
 ## Knowledge Graph
 
@@ -433,7 +446,7 @@ def render_workflow_ci(cfg: KhepriConfig | None = None) -> str:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.graph_or_seeds == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     concurrency:
       group: ci-graph-${{ github.ref }}
       cancel-in-progress: true
@@ -541,7 +554,7 @@ jobs:
       needs.changes.outputs.code_or_specs == 'true' ||
       needs.changes.outputs.graph_or_seeds == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     concurrency:
       group: ci-validate-${{ github.ref }}
       cancel-in-progress: true
@@ -582,6 +595,15 @@ jobs:
               echo "Validating ${#changed_claims[@]} changed claim file(s)"
               uv run khepri validate --files "${changed_claims[@]}"
             fi
+          fi
+
+      - name: Validate Assertions and Question backlog
+        run: |
+          if [ -f scientific-governance/claim-validation-harness/assertion_validator.py ]; then
+            uv run python scientific-governance/claim-validation-harness/assertion_validator.py
+          fi
+          if [ -f questions/backlog.jsonl ]; then
+            uv run khepri questions validate-backlog
           fi
 
       - name: Harness and validator tests
@@ -1161,6 +1183,20 @@ repos:
         pass_filenames: false
         files: "^claims/schema\\\\.json$"
 
+      - id: validate-assertions
+        name: Validate Assertions
+        entry: uv run python scientific-governance/claim-validation-harness/assertion_validator.py
+        language: system
+        pass_filenames: true
+        files: "^assertions/(pending|accepted|rejected)/.*\\\\.json$"
+
+      - id: validate-question-backlog
+        name: Validate questions/backlog.jsonl
+        entry: uv run khepri questions validate-backlog
+        language: system
+        pass_filenames: false
+        files: "^questions/(backlog\\\\.jsonl|schema\\\\.json)$"
+
       - id: check-cypher
         name: Check Cypher for semicolons in strings
         entry: uv run python scientific-governance/claim-validation-harness/check_cypher.py
@@ -1716,6 +1752,106 @@ body:
 """
 
 
+def render_issue_template_question(cfg: KhepriConfig) -> str:
+    stat = cfg.agent("statistician")
+    acur = cfg.agent("assertion_curator")
+    orch = cfg.agent("orchestrator")
+    return f"""name: "[QUESTION] Scientific question for {stat.name} (Assertion Tier)"
+description: Submit a {cfg.disease.short_name} scientific question to inform future research & Assertion waves.
+title: "[QUESTION] "
+labels: ["question", "{stat.handle}"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit a scientific question about {cfg.disease.name} ({cfg.disease.short_name}).
+        Your question will be logged to inform future literature waves and Assertion synthesis ({stat.name} -> {acur.name}).
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Scientific question
+      description: State one specific {cfg.disease.short_name} question (ideally naming the population/model and outcome).
+    validations:
+      required: true
+
+  - type: dropdown
+    id: trigger
+    attributes:
+      label: Source / trigger
+      options:
+        - asked_user
+        - asked_pi ({cfg.project.pi_name})
+        - asked_orchestrator ({orch.name})
+        - paper_discussion
+        - corpus_disagreement
+    validations:
+      required: true
+
+  - type: input
+    id: contributor_name
+    attributes:
+      label: Contributor name or handle (optional — for credit)
+      description: Leave blank to remain anonymous.
+    validations:
+      required: false
+
+  - type: input
+    id: contributor_credentials
+    attributes:
+      label: Contributor role, affiliation, or ORCID (optional — for credit)
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or references (optional)
+      description: Any relevant PMIDs, trial names, or clinical context.
+    validations:
+      required: false
+"""
+
+
+def render_workflow_sync_authors(cfg: KhepriConfig) -> str:
+    return f"""name: Sync author credits (OpenAlex)
+
+# Weekly OpenAlex author & institution credit sync for processed papers.
+# Generated by khepri (`khepri init --refresh` rewrites it); edit the template in khepri-kb.
+
+on:
+  schedule:
+    - cron: "0 7 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-authors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync
+      - name: Sync OpenAlex author metadata
+        run: uv run khepri sync-authors --apply
+      - name: Commit updated author tables
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add literature/authors.jsonl literature/institutions.jsonl literature/paper_authors.jsonl 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(literature): sync OpenAlex author credits"
+            git push origin main
+          fi
+"""
+
+
 def github_automation_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
     """(destination, content) for every khepri-owned GitHub automation file (rewritten on --refresh).
 
@@ -1729,6 +1865,7 @@ def github_automation_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
         (f"{wf}/update-stats.yml", render_workflow_update_stats(cfg)),
         (f"{wf}/pages.yml", render_workflow_pages(cfg)),
         (f"{wf}/daily-health.yml", render_workflow_daily_health(cfg)),
+        (f"{wf}/sync-authors.yml", render_workflow_sync_authors(cfg)),
         (f"{wf}/pr-agent.yml", render_workflow_pr_agent()),
         (f"{wf}/cited-pmids.yml", render_workflow_cited_pmids()),
         (f"{wf}/biolink-mappings.yml", render_workflow_biolink()),
@@ -1740,6 +1877,7 @@ def github_automation_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
         (f"{it}/curation.yml", render_issue_template_curation(cfg)),
         (f"{it}/engineering.yml", render_issue_template_engineering(cfg)),
         (f"{it}/graph_task.yml", render_issue_template_graph_task(cfg)),
+        (f"{it}/question.yml", render_issue_template_question(cfg)),
     ]
     if cfg.project.include_verifier:
         files.append((f"{it}/verification.yml", render_issue_template_verification(cfg)))

@@ -28,7 +28,7 @@ SKILL_PATH = re.compile(
     r"`((?:scripts|literature|knowledge-graph|scientific-governance|claims|docs|tests|logs|site|\.github|\.hermes|\.agents|references)/[^`\s]*)"
 )
 # Paths agents create on demand or keep untracked; a skill may name them before they exist.
-MAY_NOT_EXIST = ("literature/paywalled_pdfs", "knowledge-graph/queries", "docs/", "logs/")
+MAY_NOT_EXIST = ("literature/paywalled_pdfs", "knowledge-graph/queries", "docs/", "logs/", "questions/backlog.jsonl")
 ROLE_SKILL_RE = re.compile(r"role skill is `([^`]+)`")
 
 

@@ -22,6 +22,8 @@ from khepri.templates.harness import (
     render_soul,
 )
 from khepri.templates.governance import (
+    render_assertion_contract,
+    render_assertion_schema,
     render_claim_contract,
     render_claim_schema,
     render_design_md,
@@ -30,6 +32,8 @@ from khepri.templates.governance import (
     render_governance_readme,
     render_methods_md,
     render_node_schemas,
+    render_question_schema,
+    render_questions_readme,
 )
 from khepri.templates.repo_files import (
     github_automation_files,
@@ -144,7 +148,11 @@ def khepri_owned_files(cfg: KhepriConfig) -> list[tuple[str, str]]:
     return [
         ("AGENTS.md", render_agents_md(cfg)),
         ("claims/schema.json", render_claim_schema(cfg)),
+        ("assertions/schema.json", render_assertion_schema(cfg)),
+        ("questions/schema.json", render_question_schema(cfg)),
+        ("questions/README.md", render_questions_readme(cfg)),
         ("scientific-governance/scientific-claim-rules/claim_contract.yaml", render_claim_contract(cfg)),
+        ("scientific-governance/scientific-claim-rules/assertion_contract.yaml", render_assertion_contract(cfg)),
         *github_automation_files(cfg),
         ("site/template.html", render_site_template_html(cfg)),
         (".agents/rules/khepri-personas.md", render_personas_rule(cfg)),
@@ -163,6 +171,7 @@ def khepri_owned_static() -> list[tuple[str, str, bool]]:
     h = "scientific-governance/claim-validation-harness"
     return [
         ("claim-validation-harness/claim_validator.py", f"{h}/claim_validator.py", True),
+        ("claim-validation-harness/assertion_validator.py", f"{h}/assertion_validator.py", True),
         ("claim-validation-harness/check_cited_pmids.py", f"{h}/check_cited_pmids.py", False),
         ("claim-validation-harness/check_biolink_mappings.py", f"{h}/check_biolink_mappings.py", False),
         ("claim-validation-harness/check_cypher.py", f"{h}/check_cypher.py", False),
@@ -348,8 +357,22 @@ def scaffold_repo(
         written.extend(_ensure_gitignore_lines(root))
         written.extend(_ensure_backend_dependency(root, cfg))
 
-    # Claim folders, run-log dir and agent-skill dirs: created when missing, never overwritten.
-    for keep in ("claims/pending", "claims/secondary", "claims/accepted", "claims/rejected", "logs"):
+    # Claim, assertion, question, run-log and agent-skill dirs: created when missing, never overwritten.
+    for keep in (
+        "claims/pending",
+        "claims/secondary",
+        "claims/accepted",
+        "claims/rejected",
+        "assertions/pending",
+        "assertions/accepted/established",
+        "assertions/accepted/supported",
+        "assertions/accepted/conflicting",
+        "assertions/accepted/refuted",
+        "assertions/accepted/insufficient",
+        "assertions/rejected",
+        "questions",
+        "logs",
+    ):
         gk = root / keep / ".gitkeep"
         if not gk.exists():
             written.append(_write_text(gk, ""))

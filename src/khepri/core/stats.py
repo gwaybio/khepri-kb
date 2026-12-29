@@ -27,6 +27,7 @@ from typing import Any
 
 STATS_START, STATS_END = "<!-- STATS_START -->", "<!-- STATS_END -->"
 GRAPH_STATS_START, GRAPH_STATS_END = "<!-- GRAPH_STATS_START -->", "<!-- GRAPH_STATS_END -->"
+ASSERTION_STATS_START, ASSERTION_STATS_END = "<!-- ASSERTION_STATS_START -->", "<!-- ASSERTION_STATS_END -->"
 ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_TOTAL_CACHE = Path("literature") / "pubmed_total.json"
 PUBMED_TOTAL_MAX_AGE_DAYS = 30
@@ -341,6 +342,36 @@ def build_graph_stats_block(graph_stats: dict[str, Any]) -> str:
     )
 
 
+def collect_assertion_stats(repo_root: Path) -> dict[str, int]:
+    """Count accepted Assertions by verdict plus pending Assertions."""
+    verdicts = ("established", "supported", "conflicting", "refuted", "insufficient")
+    counts = {v: 0 for v in verdicts}
+    acc_dir = repo_root / "assertions" / "accepted"
+    if acc_dir.is_dir():
+        for f in acc_dir.rglob("A*.json"):
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            if rec.get("status") == "accepted":
+                v = rec.get("verdict")
+                if v in counts:
+                    counts[v] += 1
+    pending_dir = repo_root / "assertions" / "pending"
+    pending = sum(1 for _ in pending_dir.glob("pending_*.json")) if pending_dir.is_dir() else 0
+    return {"accepted": sum(counts.values()), **counts, "pending": pending}
+
+
+def build_assertion_stats_block(astats: dict[str, int]) -> str:
+    return "\n".join([
+        ASSERTION_STATS_START,
+        "| ✅ Accepted Assertions | 🏛️ Established | 👍 Supported | ⚖️ Conflicting | 🚫 Refuted | 🔍 Insufficient | ⏳ Pending |",
+        "|:----------------------:|:--------------:|:------------:|:--------------:|:----------:|:---------------:|:----------:|",
+        f"| {astats['accepted']} | {astats['established']} | {astats['supported']} | {astats['conflicting']} | {astats['refuted']} | {astats['insufficient']} | {astats['pending']} |",
+        ASSERTION_STATS_END,
+    ])
+
+
 def collect_stats(
     repo_root: Path,
     cfg: Any = None,
@@ -367,6 +398,7 @@ def collect_stats(
         "pending": pending,
         "rejected": rejected,
         "papers": papers,
+        "assertions": collect_assertion_stats(repo_root),
         "updated": updated,
     }
     if cfg is not None:
@@ -402,6 +434,7 @@ def update_repo_stats(repo_root: Path, cfg: Any = None, *, fetch: bool = True) -
     if STATS_START not in text or STATS_END not in text:
         raise ValueError(f"{readme} missing {STATS_START} / {STATS_END} anchors")
     has_graph_block = GRAPH_STATS_START in text and GRAPH_STATS_END in text
+    has_assertion_block = ASSERTION_STATS_START in text and ASSERTION_STATS_END in text
 
     claims = load_all_claims(repo_root)
     provenance = build_provenance(claims)
@@ -426,6 +459,13 @@ def update_repo_stats(repo_root: Path, cfg: Any = None, *, fetch: bool = True) -
         new_text = re.sub(
             rf"{re.escape(GRAPH_STATS_START)}.*?{re.escape(GRAPH_STATS_END)}",
             lambda _m: build_graph_stats_block(stats["graph"]),
+            new_text,
+            flags=re.DOTALL,
+        )
+    if has_assertion_block and "assertions" in stats:
+        new_text = re.sub(
+            rf"{re.escape(ASSERTION_STATS_START)}.*?{re.escape(ASSERTION_STATS_END)}",
+            lambda _m: build_assertion_stats_block(stats["assertions"]),
             new_text,
             flags=re.DOTALL,
         )

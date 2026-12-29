@@ -35,10 +35,16 @@ SKILL_BASES: dict[str, str] = {
     "grounder": "ground-claims",
     "verifier": "verify-claims",
     "curator": "curate-claims",
-    "statistician": "score-confidence",
+    "statistician": "assess-evidence",
+    "assertion_curator": "curate-assertions",
     "graph_builder": "graph-migrations",
     "infra_engineer": "git-commit-and-ci-editing",
     "devops": "swarm-operations",
+}
+
+# Optional secondary role skills owned by an existing role: role -> [(template_dir, base_name, placeholder_key)]
+EXTRA_ROLE_SKILLS: dict[str, list[tuple[str, str, str]]] = {
+    "grounder": [("grounder_questions", "curate-questions", "grounder_questions")],
 }
 
 SKILLS_REL = Path(".hermes") / "agentic_harness" / "skills"
@@ -122,6 +128,8 @@ def placeholders(cfg: KhepriConfig) -> dict[str, str]:
         values[f"{agent.role}.handle"] = agent.handle
         values[f"{agent.role}.tag"] = agent.tag
         values[f"skill.{agent.role}"] = skill_name(cfg, agent.role)
+        for _tpl_dir, base, pkey in EXTRA_ROLE_SKILLS.get(agent.role, ()):
+            values[f"skill.{pkey}"] = f"{cfg.project.slug}-{base}"
     return values
 
 
@@ -162,13 +170,19 @@ def render_soul(role: str, cfg: KhepriConfig) -> str:
 
 
 def iter_role_skill_files(role: str, cfg: KhepriConfig) -> Iterator[tuple[Path, str]]:
-    """Yield (repo-relative destination, rendered text) for one role's skill directory."""
-    src_dir = HARNESS_DIR / "role_skills" / role
+    """Yield (repo-relative destination, rendered text) for one role's skill directory (and any secondary role skills)."""
     agent = cfg.agent(role)
-    dest_dir = SKILLS_REL / "role_skills" / agent.handle / skill_name(cfg, role)
-    for src in sorted(p for p in src_dir.rglob("*.md") if p.is_file()):
-        rel = src.relative_to(src_dir)
-        yield dest_dir / rel, render(src.read_text(encoding="utf-8"), cfg, source=str(src.relative_to(HARNESS_DIR)))
+    groups: list[tuple[Path, Path]] = [
+        (HARNESS_DIR / "role_skills" / role, SKILLS_REL / "role_skills" / agent.handle / skill_name(cfg, role))
+    ]
+    for tpl_dir, base, _pkey in EXTRA_ROLE_SKILLS.get(role, ()):
+        groups.append((HARNESS_DIR / "role_skills" / tpl_dir, SKILLS_REL / "role_skills" / agent.handle / f"{cfg.project.slug}-{base}"))
+    for src_dir, dest_dir in groups:
+        if not src_dir.is_dir():
+            continue
+        for src in sorted(p for p in src_dir.rglob("*.md") if p.is_file()):
+            rel = src.relative_to(src_dir)
+            yield dest_dir / rel, render(src.read_text(encoding="utf-8"), cfg, source=str(src.relative_to(HARNESS_DIR)))
 
 
 def iter_agent_skill_files(role: str, cfg: KhepriConfig) -> Iterator[tuple[Path, str]]:

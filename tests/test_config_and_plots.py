@@ -56,7 +56,7 @@ def test_default_generic_roles_and_yaml_roundtrip(tmp_path: Path) -> None:
     cfg = _sample_config()
     assert cfg.project.pi_github == "janedoe"
     assert cfg.project.bot_domain == "tsc-kb.bot"
-    assert len(cfg.ordered_agents()) == len(DEFAULT_ROLES) == 9
+    assert len(cfg.ordered_agents()) == len(DEFAULT_ROLES) == 10
     assert cfg.agent("extractor").handle == "extractor"
     assert cfg.agent("curator").name == "Curator"
 

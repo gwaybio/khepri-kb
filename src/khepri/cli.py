@@ -150,6 +150,7 @@ def _cmd_github_setup(ns: argparse.Namespace) -> int:
 
     labels: list[tuple[str, str, str]] = [
         ("paper", "0e8a16", "Primary or review literature item in the reading queue"),
+        ("question", "1d76db", "Scientific question for Assertion synthesis"),
         ("pending", "fbca04", "Awaiting processing or curation"),
         ("ready", "1d76db", "Full text confirmed ready for extraction"),
         ("review", "5319e7", "Review or guideline paper (queue cited primary studies)"),
@@ -222,11 +223,15 @@ def _cmd_doctor(ns: argparse.Namespace) -> int:
 
     required_paths = [
         "claims/schema.json",
+        "assertions/schema.json",
+        "questions/schema.json",
         "scientific-governance/scientific-claim-rules/claim_contract.yaml",
+        "scientific-governance/scientific-claim-rules/assertion_contract.yaml",
         "scientific-governance/scientific-claim-rules/edge_constraints.yaml",
         "scientific-governance/scientific-claim-rules/evidence_rubric.yaml",
         "scientific-governance/scientific-claim-rules/node_schemas.yaml",
         "scientific-governance/claim-validation-harness/claim_validator.py",
+        "scientific-governance/claim-validation-harness/assertion_validator.py",
         "AGENTS.md",
         "README.md",
         "scripts/new_worktree.sh",
@@ -790,6 +795,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev = sub.add_parser("eval-harness", help="A/B behavioural eval of harness text between two git refs (runtime-agnostic; --list to preview).", add_help=False)
     p_ev.add_argument("args", nargs=argparse.REMAINDER)
     p_ev.set_defaults(func=_passthrough(_PASSTHROUGH["eval-harness"]))
+    p_ai = sub.add_parser("assertion-ids", help="Assign Assertion IDs and lifecycle transitions (accept/reject/return).", add_help=False)
+    p_ai.add_argument("args", nargs=argparse.REMAINDER)
+    p_ai.set_defaults(func=_passthrough(_PASSTHROUGH["assertion-ids"]))
+    p_sr = sub.add_parser("search", help="Deterministic fused RRF, entity, path, text, and cluster search over accepted claims.", add_help=False)
+    p_sr.add_argument("args", nargs=argparse.REMAINDER)
+    p_sr.set_defaults(func=_passthrough(_PASSTHROUGH["search"]))
+    p_ep = sub.add_parser("evidence-packet", help="Emit selected accepted claims and same-publication context at a Git revision.", add_help=False)
+    p_ep.add_argument("args", nargs=argparse.REMAINDER)
+    p_ep.set_defaults(func=_passthrough(_PASSTHROUGH["evidence-packet"]))
+    p_sa = sub.add_parser("similar-assertions", help="Nominate candidate duplicate Assertion pairs by wording and shared claims.", add_help=False)
+    p_sa.add_argument("args", nargs=argparse.REMAINDER)
+    p_sa.set_defaults(func=_passthrough(_PASSTHROUGH["similar-assertions"]))
+    p_mc = sub.add_parser("mcp", help="Run the read-only LadybugDB Model Context Protocol (MCP) oracle server (`uv sync --extra mcp`).", add_help=False)
+    p_mc.add_argument("args", nargs=argparse.REMAINDER)
+    p_mc.set_defaults(func=_passthrough(_PASSTHROUGH["mcp"]))
+    p_qq = sub.add_parser("questions", help="Manage the git-native scientific question backlog (validate, score-readiness, record-mined, ingest).", add_help=False)
+    p_qq.add_argument("args", nargs=argparse.REMAINDER)
+    p_qq.set_defaults(func=_passthrough(_PASSTHROUGH["questions"]))
+    p_rb = sub.add_parser("check-review-batch", help="Verify curator disposition coverage against an expected list of pending claim IDs.", add_help=False)
+    p_rb.add_argument("args", nargs=argparse.REMAINDER)
+    p_rb.set_defaults(func=_passthrough(_PASSTHROUGH["check-review-batch"]))
+    p_bg2 = sub.add_parser("batch-ground", help="Batch ontology CURIE resolution via SRI Name Resolver, Node Normalizer, and OLS4.", add_help=False)
+    p_bg2.add_argument("args", nargs=argparse.REMAINDER)
+    p_bg2.set_defaults(func=_passthrough(_PASSTHROUGH["batch-ground"]))
+    p_au = sub.add_parser("sync-authors", help="Sync OpenAlex author & institution credit tables for processed papers.", add_help=False)
+    p_au.add_argument("args", nargs=argparse.REMAINDER)
+    p_au.set_defaults(func=_passthrough(_PASSTHROUGH["sync-authors"]))
 
     # close-graphed-issues
     p_cg = sub.add_parser("close-graphed-issues", help="Close paper issues whose claims are all accepted and in the graph (dry run by default).")
@@ -805,6 +837,15 @@ _PASSTHROUGH = {
     "clean-text": "khepri.core.text_cleaner",
     "refresh-entity-names": "khepri.core.entity_names",
     "eval-harness": "khepri.core.eval_harness",
+    "assertion-ids": "khepri.core.assertion_ids",
+    "search": "khepri.core.search",
+    "evidence-packet": "khepri.core.evidence_packet",
+    "similar-assertions": "khepri.core.similar_assertions",
+    "mcp": "khepri.core.mcp_oracle",
+    "questions": "khepri.core.questions",
+    "check-review-batch": "khepri.core.review_batch",
+    "batch-ground": "khepri.core.batch_ground",
+    "sync-authors": "khepri.core.authors",
 }
 
 

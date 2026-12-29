@@ -8,9 +8,11 @@ Your role, rules and skills are in your `SOUL.md` (`.hermes/profiles/<handle>/SO
 
 ## The claim path
 
-A claim moves from paper to graph. {{extractor.name}} extracts it, {{grounder.name}} grounds it to ontology identifiers, {{verifier.name}} verifies it when needed, {{curator.name}} accepts or rejects it, {{graph_builder.name}} writes it to the graph, and {{statistician.name}} scores confidence as evidence accumulates. Papers, claims and infrastructure work move concurrently. {{orchestrator.name}} routes between agents; {{pi_name}} is the human PI.
+A claim moves from paper to graph. {{extractor.name}} extracts it, {{grounder.name}} grounds it to ontology identifiers, {{verifier.name}} verifies it when needed, {{curator.name}} accepts or rejects it, and {{graph_builder.name}} writes accepted claims to the graph. Papers, claims and infrastructure work move concurrently. {{orchestrator.name}} routes between agents; {{pi_name}} is the human PI.
 
 Claims live in `claims/pending/` (primary work in progress), `claims/secondary/` (review-sourced secondary leads; not counted in README/graph stats), `claims/accepted/` and `claims/rejected/`. `claims/schema.json` and the validator define a valid claim. `khepri.yaml` defines the project, the disease scope and the agent roster.
+
+An **Assertion** is a second-order object: the best current answer to a scientific question, derived from accepted claims, carrying a bounded scope and categorical verdict (`established`, `supported`, `conflicting`, `refuted`, or `insufficient`). {{statistician.name}} derives Assertions from `claims/accepted/` and {{assertion_curator.name}} curates them. Drafts live in `assertions/pending/` (`pending_<8hex>.json`), accepted Assertions live in `assertions/accepted/<verdict>/A####.json`, and rejected Assertions live in `assertions/rejected/AR####.json`. `assertions/schema.json`, `scientific-governance/scientific-claim-rules/assertion_contract.yaml`, and `assertion_validator.py` define a valid Assertion, and `khepri build-graph` compiles accepted Assertions into LadybugDB.
 
 ## Worktrees and the shared checkout
 
@@ -51,7 +53,7 @@ Skills live in the repo under `.hermes/agentic_harness/skills/` (layout in its `
 Changes fall into three categories:
 
 1. **Agent harness** needs a PR: `khepri.yaml`, `AGENTS.md`, `.agents/` (rules and skill mappings for other runtimes), and `.hermes/` (souls, skills, profile files). Skills (`.hermes/agentic_harness/skills/`) have no CODEOWNERS owner, so whoever has the PR ready can merge it.
-2. **Scientific governance** needs a PR: what defines a correct claim and graph. That is `scientific-governance/scientific-claim-rules/`, `scientific-governance/claim-validation-harness/`, `scientific-governance/approved-graph-snapshots/`, `claims/schema.json`, `DESIGN.md` (Architecture Decision Record), and `.github/CODEOWNERS`. (`scientific-governance/required-graph-assertions/` is test data agents add to, and is not in this category.)
+2. **Scientific governance** needs a PR: what defines a correct claim, assertion, and graph. That is `scientific-governance/scientific-claim-rules/`, `scientific-governance/claim-validation-harness/`, `scientific-governance/approved-graph-snapshots/`, `claims/schema.json`, `assertions/schema.json`, `DESIGN.md` (Architecture Decision Record), and `.github/CODEOWNERS`. (`scientific-governance/required-graph-assertions/` is test data agents add to, and is not in this category.)
 3. **Everything else** may be pushed directly to `main`: claims, the graph, tooling, CI, docs, seeds, scripts. The engineering harness is there to catch problems.
 
 For a PR, describe what changed and why; the PI dispatches review and approves. Keep a rule, the code that enforces it, its tests and any data it would fail in one commit or PR, so `main` does not go red.

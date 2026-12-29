@@ -9,7 +9,7 @@ SRC_ROOT = Path(__file__).resolve().parent.parent / "src" / "khepri"
 FORBIDDEN_RE = re.compile(
     r"\b("
     r"nf1|nf-1|neurofibromin|neurofibromatosis|selumetinib|mirdametinib|"
-    r"gregory|graude|dirk|otto|archie|rey|kim|stan|emily|milo|"
+    r"gregory|graude|dirk|otto|archie|rey|kim|stan|agnes|emily|milo|"
     r"nf1-swarm|NF1_ALLOW_MAIN_PUSH|NF1_BUILD_LIVE"
     r")\b",
     re.IGNORECASE,
