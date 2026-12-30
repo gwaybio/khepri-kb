@@ -342,8 +342,8 @@ def build_graph_stats_block(graph_stats: dict[str, Any]) -> str:
     )
 
 
-def collect_assertion_stats(repo_root: Path) -> dict[str, int]:
-    """Count accepted Assertions by verdict plus pending Assertions."""
+def collect_assertion_stats(repo_root: Path) -> dict[str, Any]:
+    """Count accepted Assertions by verdict, pending/rejected Assertions, and mined questions."""
     verdicts = ("established", "supported", "conflicting", "refuted", "insufficient")
     counts = {v: 0 for v in verdicts}
     acc_dir = repo_root / "assertions" / "accepted"
@@ -359,15 +359,67 @@ def collect_assertion_stats(repo_root: Path) -> dict[str, int]:
                     counts[v] += 1
     pending_dir = repo_root / "assertions" / "pending"
     pending = sum(1 for _ in pending_dir.glob("pending_*.json")) if pending_dir.is_dir() else 0
-    return {"accepted": sum(counts.values()), **counts, "pending": pending}
+    rejected_dir = repo_root / "assertions" / "rejected"
+    rejected = sum(1 for _ in rejected_dir.glob("AR*.json")) if rejected_dir.is_dir() else 0
+
+    question_papers = 0
+    mined_csv = repo_root / "questions" / "mined_papers.csv"
+    if mined_csv.is_file():
+        try:
+            with mined_csv.open(encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                pmids = {r.get("pmid", "").strip() for r in reader if (r.get("pmid") or "").strip()}
+                question_papers = len(pmids)
+        except OSError:
+            question_papers = 0
+
+    q_total = q_ready = q_raw = 0
+    backlog = repo_root / "questions" / "backlog.jsonl"
+    if backlog.is_file():
+        try:
+            for line in backlog.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                rec = json.loads(line)
+                if not isinstance(rec, dict):
+                    continue
+                q_total += 1
+                st = rec.get("status")
+                if st == "ready":
+                    q_ready += 1
+                elif st == "raw":
+                    q_raw += 1
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    return {
+        "accepted": sum(counts.values()),
+        **counts,
+        "pending": pending,
+        "rejected": rejected,
+        "question_papers": question_papers,
+        "questions_total": q_total,
+        "questions_ready": q_ready,
+        "questions_raw": q_raw,
+    }
 
 
-def build_assertion_stats_block(astats: dict[str, int]) -> str:
+def build_assertion_stats_block(astats: dict[str, Any]) -> str:
+    q_cell = f"{astats.get('questions_total', 0)} ({astats.get('questions_ready', 0)} / {astats.get('questions_raw', 0)})"
     return "\n".join([
         ASSERTION_STATS_START,
-        "| ✅ Accepted Assertions | 🏛️ Established | 👍 Supported | ⚖️ Conflicting | 🚫 Refuted | 🔍 Insufficient | ⏳ Pending |",
-        "|:----------------------:|:--------------:|:------------:|:--------------:|:----------:|:---------------:|:----------:|",
-        f"| {astats['accepted']} | {astats['established']} | {astats['supported']} | {astats['conflicting']} | {astats['refuted']} | {astats['insufficient']} | {astats['pending']} |",
+        "#### Questions & Assertions",
+        "",
+        "| 📚 Papers Mined | ❓ Questions (ready / raw) | ✅ Accepted Assertions | ⏳ Pending Assertions | 🚫 Rejected Assertions |",
+        "|:---------------:|:--------------------------:|:----------------------:|:---------------------:|:----------------------:|",
+        f"| {astats.get('question_papers', 0)} | {q_cell} | {astats['accepted']} | {astats['pending']} | {astats.get('rejected', 0)} |",
+        "",
+        "#### Assertion Verdicts",
+        "",
+        "| ✅ Established | 📈 Supported | ⚖️ Conflicting | ❌ Refuted | 🔍 Insufficient (Gaps) | 📊 Total |",
+        "|:--------------:|:------------:|:--------------:|:----------:|:----------------------:|:--------:|",
+        f"| {astats['established']} | {astats['supported']} | {astats['conflicting']} | {astats['refuted']} | {astats['insufficient']} | {astats['accepted']} |",
         ASSERTION_STATS_END,
     ])
 

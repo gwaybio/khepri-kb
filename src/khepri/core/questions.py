@@ -1924,7 +1924,11 @@ def score_readiness(
     claims_dir: Path | None = None,
     write: bool = False,
 ) -> dict[str, Any]:
-    """Deterministically compute `corpus_claim_count` and `corpus_pmid_count` for `ready` rows."""
+    """Deterministically compute `corpus_claim_count` and `corpus_pmid_count` for `ready` rows.
+
+    Builds a single-pass inverted CURIE -> claim indices index over `claims/accepted/*.json`
+    so scoring thousands of backlog questions completes in seconds.
+    """
     bpath = backlog_path or (repo_root / DEFAULT_BACKLOG_REL)
     cdir = claims_dir or (repo_root / DEFAULT_CLAIMS_DIR_REL)
     records = load_backlog(bpath)
@@ -1939,8 +1943,9 @@ def score_readiness(
             any_ungrounded = True
         ready_entries.append((rec, curies, ungrounded, min_matches))
 
-    claim_counts = [0] * len(ready_entries)
-    pmid_sets: list[set[str]] = [set() for _ in ready_entries]
+    claim_pmids: list[str | None] = []
+    claim_texts: list[str] = []
+    curie_to_claims: dict[str, list[int]] = {}
     claims_scanned = 0
 
     if ready_entries and cdir.is_dir():
@@ -1951,33 +1956,73 @@ def score_readiness(
                 continue
             if not isinstatisticiance(claim, dict):
                 continue
+            idx = claims_scanned
             claims_scanned += 1
 
-            claim_curies = _extract_claim_curies(claim)
-            text_lower = ""
+            claim_pmids.append(normalize_pmid(claim.get("source_pmid")))
             if any_ungrounded:
                 ct = claim.get("claim_text") or ""
                 sq = claim.get("source_quote") or ""
-                text_lower = f"{ct}\n{sq}".lower()
-            pmid = normalize_pmid(claim.get("source_pmid"))
+                claim_texts.append(f"{ct}\n{sq}".lower())
 
-            for idx, (_rec, q_curies, q_ungrounded, min_matches) in enumerate(ready_entries):
-                if min_matches == 0:
-                    continue
-                matches = len(q_curies & claim_curies) if q_curies else 0
-                if q_ungrounded:
-                    for term in q_ungrounded:
-                        if term in text_lower:
-                            matches += 1
-                if matches >= min_matches:
-                    claim_counts[idx] += 1
-                    if pmid:
-                        pmid_sets[idx].add(pmid)
+            for curie in _extract_claim_curies(claim):
+                curie_to_claims.setdefault(curie, []).append(idx)
+
+    # Cache full-text scans per unique ungrounded term only if needed (questions with
+    # len(q_ungrounded) >= min_matches that cannot be pre-filtered by CURIEs alone).
+    term_to_claims_cache: dict[str, list[int]] = {}
+
+    def _claims_matching_term(term: str) -> list[int]:
+        hit = term_to_claims_cache.get(term)
+        if hit is None:
+            hit = [idx for idx, txt in enumerate(claim_texts) if term in txt]
+            term_to_claims_cache[term] = hit
+        return hit
 
     results: list[dict[str, Any]] = []
-    for idx, (rec, q_curies, q_ungrounded, _min_matches) in enumerate(ready_entries):
-        cc = claim_counts[idx]
-        pc = len(pmid_sets[idx])
+    for rec, q_curies, q_ungrounded, min_matches in ready_entries:
+        matched_indices: list[int] = []
+        if min_matches > 0 and claims_scanned > 0:
+            if not q_ungrounded:
+                if min_matches == 1:
+                    only_curie = next(iter(q_curies))
+                    matched_indices = curie_to_claims.get(only_curie, [])
+                else:
+                    curie_hits: Counter[int] = Counter()
+                    for curie in q_curies:
+                        for idx in curie_to_claims.get(curie, ()):
+                            curie_hits[idx] += 1
+                    matched_indices = [idx for idx, cnt in curie_hits.items() if cnt >= min_matches]
+            else:
+                needed_curies = min_matches - len(q_ungrounded)
+                if needed_curies > 0:
+                    # Every matching claim must hit at least `needed_curies` CURIEs.
+                    curie_hits = Counter()
+                    for curie in q_curies:
+                        for idx in curie_to_claims.get(curie, ()):
+                            curie_hits[idx] += 1
+                    for idx, c_cnt in curie_hits.items():
+                        if c_cnt >= min_matches:
+                            matched_indices.append(idx)
+                        elif c_cnt >= needed_curies:
+                            txt = claim_texts[idx]
+                            total = c_cnt + sum(1 for term in q_ungrounded if term in txt)
+                            if total >= min_matches:
+                                matched_indices.append(idx)
+                else:
+                    # Can match via ungrounded terms alone or mix of CURIEs + ungrounded terms.
+                    total_hits: Counter[int] = Counter()
+                    for curie in q_curies:
+                        for idx in curie_to_claims.get(curie, ()):
+                            total_hits[idx] += 1
+                    for term in q_ungrounded:
+                        for idx in _claims_matching_term(term):
+                            total_hits[idx] += 1
+                    matched_indices = [idx for idx, cnt in total_hits.items() if cnt >= min_matches]
+
+        cc = len(matched_indices)
+        pmid_set = {claim_pmids[idx] for idx in matched_indices if claim_pmids[idx]}
+        pc = len(pmid_set)
         if write:
             rec["corpus_claim_count"] = cc
             rec["corpus_pmid_count"] = pc
@@ -2004,6 +2049,112 @@ def score_readiness(
         "written": write,
         "results": results,
     }
+
+
+READINESS_HISTOGRAM_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
+    ("0", 0, 0),
+    ("1-2", 1, 2),
+    ("3-9", 3, 9),
+    ("10-19", 10, 19),
+    ("20-49", 20, 49),
+    ("50+", 50, None),
+)
+
+
+def _readiness_bucket_label(pmid_count: int) -> str:
+    for label, lo, hi in READINESS_HISTOGRAM_BUCKETS:
+        if hi is None:
+            if pmid_count >= lo:
+                return label
+        elif lo <= pmid_count <= hi:
+            return label
+    return "0"
+
+
+def _row_pmid_count(rec: dict[str, Any]) -> int:
+    val = rec.get("corpus_pmid_count")
+    if isinstatisticiance(val, int) and not isinstatisticiance(val, bool) and val >= 0:
+        return val
+    return 0
+
+
+def filter_backlog_rows(
+    records: list[dict[str, Any]],
+    *,
+    status: str | None = None,
+    min_pmids: int | None = None,
+) -> list[dict[str, Any]]:
+    """Filter backlog records by status (`None` or `'all'` for all statuses) and optional `min_pmids`."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if status and status != "all" and rec.get("status") != status:
+            continue
+        if min_pmids is not None and _row_pmid_count(rec) < min_pmids:
+            continue
+        out.append(rec)
+    return out
+
+
+def compute_readiness_histogram(
+    records: list[dict[str, Any]],
+    *,
+    status: str | None = None,
+    min_pmids: int | None = None,
+) -> dict[str, Any]:
+    """Compute PMID readiness bucket counts (`0`, `1-2`, `3-9`, `10-19`, `20-49`, `50+`)."""
+    filtered = filter_backlog_rows(records, status=status, min_pmids=min_pmids)
+    bucket_keys = [label for label, _lo, _hi in READINESS_HISTOGRAM_BUCKETS]
+    overall: dict[str, int] = {k: 0 for k in bucket_keys}
+    by_status: dict[str, dict[str, int]] = {}
+    scored_count = 0
+
+    for rec in filtered:
+        st = str(rec.get("status") or "unknown")
+        raw_val = rec.get("corpus_pmid_count")
+        if isinstatisticiance(raw_val, int) and not isinstatisticiance(raw_val, bool):
+            scored_count += 1
+        bucket = _readiness_bucket_label(_row_pmid_count(rec))
+        overall[bucket] += 1
+        if st not in by_status:
+            by_status[st] = {k: 0 for k in bucket_keys}
+        by_status[st][bucket] += 1
+
+    return {
+        "status_filter": status or "all",
+        "min_pmids": min_pmids,
+        "total": len(filtered),
+        "scored": scored_count,
+        "buckets": overall,
+        "by_status": dict(sorted(by_status.items())),
+    }
+
+
+def format_readiness_histogram(hist: dict[str, Any]) -> str:
+    """Format a readiness histogram as a crisp plain-text summary table."""
+    min_note = f", min_pmids={hist['min_pmids']}" if hist.get("min_pmids") is not None else ""
+    lines = [
+        f"Backlog Readiness Histogram (status={hist['status_filter']}{min_note}): "
+        f"{hist['total']} question(s) ({hist['scored']} scored)"
+    ]
+    bucket_keys = [label for label, _lo, _hi in READINESS_HISTOGRAM_BUCKETS]
+    by_status = hist.get("by_status") or {}
+    if len(by_status) > 1:
+        header = f"{'Status':<12}" + "".join(f"{b:>8}" for b in bucket_keys) + f"{'Total':>8}"
+        lines.append(header)
+        lines.append("-" * len(header))
+        for st, counts in by_status.items():
+            row_total = sum(counts.values())
+            lines.append(f"{st:<12}" + "".join(f"{counts[b]:>8}" for b in bucket_keys) + f"{row_total:>8}")
+        lines.append("-" * len(header))
+        lines.append(
+            f"{'ALL':<12}" + "".join(f"{hist['buckets'][b]:>8}" for b in bucket_keys) + f"{hist['total']:>8}"
+        )
+    else:
+        lines.append(f"{'PMIDs':<10} {'Count':>8}")
+        lines.append("-" * 19)
+        for b in bucket_keys:
+            lines.append(f"{b:<10} {hist['buckets'][b]:>8}")
+    return "\n".join(lines)
 
 
 def link_assertions(
@@ -2289,8 +2440,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--issues-json", type=Path, default=None, help="Cached GitHub issues JSON for offline/testing")
 
     p_bl = sub.add_parser("list-backlog", help="List git-native candidate questions from questions/backlog.jsonl (0 GitHub API calls)")
-    p_bl.add_argument("--status", default="raw", choices=list(ALL_BACKLOG_STATUSES))
+    p_bl.add_argument("--status", default="raw", choices=[*ALL_BACKLOG_STATUSES, "all"])
     p_bl.add_argument("--limit", type=int, default=25)
+    p_bl.add_argument(
+        "--min-pmids",
+        type=int,
+        default=None,
+        help="Filter rows to corpus_pmid_count >= N",
+    )
+    p_bl.add_argument(
+        "--histogram",
+        action="store_true",
+        help="Print readiness bucket counts (0, 1-2, 3-9, 10-19, 20-49, 50+ PMIDs) instead of listing rows",
+    )
+    p_bl.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Output JSON (used with --histogram; row listings are always JSON)",
+    )
 
     p_score = sub.add_parser(
         "score-readiness",
@@ -2504,7 +2672,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "list-backlog":
         bpath = args.backlog or (repo_root / "questions" / "backlog.jsonl")
-        rows = [r for r in load_backlog(bpath) if r.get("status") == args.status]
+        records = load_backlog(bpath)
+        if args.histogram:
+            hist = compute_readiness_histogram(records, status=args.status, min_pmids=args.min_pmids)
+            if args.as_json:
+                print(json.dumps(hist, indent=2, ensure_ascii=False))
+            else:
+                print(format_readiness_histogram(hist))
+            return 0
+        rows = filter_backlog_rows(records, status=args.status, min_pmids=args.min_pmids)
         print(json.dumps(rows[: args.limit], indent=2, ensure_ascii=False))
         return 0
 
