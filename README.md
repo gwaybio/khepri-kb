@@ -6,7 +6,7 @@
 
 **A disease-agnostic agentic AI harness for compiling biomedical primary literature into evidence-graded, Biolink-compatible knowledge graphs.**
 
-Named after **Khepri** — the scarab beetle rolling the sun across the horizon — `khepri-kb` turns a fresh GitHub repository into a complete, self-auditing multi-agent literature curation system in minutes. Every claim is falsifiable, linked to a verbatim source quote, grounded to canonical ontology CURIEs, validated in CI, and deterministically compiled into Neo4j.
+Named after **Khepri** — the scarab beetle rolling the sun across the horizon — `khepri-kb` turns a fresh GitHub repository into a complete, self-auditing multi-agent literature curation system in minutes. Every claim is falsifiable, linked to a verbatim source quote, grounded to canonical ontology CURIEs, validated in CI, and deterministically compiled into an embedded LadybugDB property graph (with optional Neo4j support).
 
 `khepri-kb` abstracts and generalizes the agentic harness pioneered in [nf1-swarm](https://github.com/gwaybio/nf1-swarm).
 
@@ -17,7 +17,8 @@ Named after **Khepri** — the scarab beetle rolling the sun across the horizon 
 Biomedical knowledge for rare and complex diseases lives fragmented across decades of primary literature. Building a high-trust knowledge base with AI agents requires more than prompts — it requires **scientific governance and engineering guardrails**:
 
 - **FETA two-stage pipeline:** Separates literature extraction (`extractor`, verbatim quotes + ECO evidence types) from ontology CURIE grounding (`grounder`, RTX-KG2 / Biolink / OLS4), followed by read-only adversarial verification (`verifier`) and PI-level curation (`curator`).
-- **Git as the source of truth:** Claims live as JSON files in `claims/{pending,secondary,accepted,rejected}/` (review-sourced secondary leads are kept apart and excluded from stats), protected by JSON Schema + YAML governance contracts, per-worktree bot attribution hooks, and `CODEOWNERS` PR gates.
+- **Assertions, Question QC & MCP Oracle (v0.2.0):** Mines open questions from paper Discussions into git-native `questions/backlog.jsonl`, synthesizes bounded-scope categorical Assertions (`established`, `supported`, `conflicting`, `refuted`, `insufficient`) via deterministic hybrid RRF search and adversarial `counter_search`, curates them independently (`assertion_curator`), and exposes the compiled LadybugDB graph through an 11-tool read-only Model Context Protocol (MCP) oracle (`khepri mcp`).
+- **Git as the source of truth:** Claims live as JSON files in `claims/{pending,secondary,accepted,rejected}/` (review-sourced secondary leads are kept apart and excluded from stats) and Assertions live in `assertions/{pending,accepted/<verdict>,rejected}/`, protected by JSON Schema + YAML governance contracts, per-worktree bot attribution hooks, and `CODEOWNERS` PR gates.
 - **Zero-collision parallelism:** Serialized `flock` worktree pushes and atomic `C####`/`R####` ID counters allow multiple papers to move concurrently without merge conflicts or duplicate IDs.
 - **Living observability out of the box:** Automated GitHub Actions update README KPI stats (including unique triples), generate three live literature figures (timeline CDF with disease milestones, NIH iCite & OpenAlex subfield CDF, 5-year Open Access vs. paywalled coverage), and publish a responsive GitHub Pages site.
 
@@ -155,8 +156,9 @@ It runs automatically once when a non-draft PR from the same repository is opene
 | `grounder` | `grounder` | FETA Stage 2: ontology CURIE grounding (Biolink / RTX-KG2) |
 | `verifier` | `verifier` | Read-only adversarial fact-checking (`supported` / `contradicted` / `unresolved`) |
 | `curator` | `curator` | PI-level curation (`C####` accepted / `R####` rejected) |
-| `statistician` | `statistician` | Independent-DOI confidence & publication-bias scoring |
-| `graph_builder` | `graph-builder` | Deterministic Neo4j graph rebuilds from `claims/accepted/` |
+| `statistician` | `statistician` | Evidence synthesis: bounded-scope categorical Assertions via hybrid RRF & adversarial `counter_search` |
+| `assertion_curator` | `assertion-curator` | Independent Assertion curation (`A####` accepted / `AR####` rejected) against `assertion_contract.yaml` |
+| `graph_builder` | `graph-builder` | Deterministic LadybugDB / Neo4j graph rebuilds from `claims/accepted/` and `assertions/accepted/` |
 | `infra_engineer` | `infra-engineer` | Validators, lookup helpers, and seed data |
 | `devops` | `devops` | GitHub Actions, hooks, stats/plots, and GitHub Pages |
 
@@ -174,13 +176,24 @@ khepri stats              Refresh README.md KPI table (claims, unique triples, p
 khepri plots              Regenerate timeline CDF, iCite/OpenAlex fields CDF, and OA stacked chart
 khepri pages              Build static GitHub Pages site from README.md
 khepri ids                pending hex ID; accept/reject a claim (C####/R#### from a local lock-guarded counter); resurrect
-khepri queue              list-ready, dedup-check, queue-cited, record-processed, push-worktree, log-run
-khepri build-graph        Deterministically dry-run, check, or apply claims to the graph (Neo4j or LadybugDB)
+khepri assertion-ids      Assign Assertion IDs and lifecycle transitions (accept/reject/return)
+khepri questions          Manage the git-native question backlog (validate, score-readiness, record-mined, ingest)
+khepri search             Deterministic fused RRF, entity, path, text, and cluster search over accepted claims
+khepri evidence-packet    Emit selected accepted claims and same-publication context at a Git revision
+khepri similar-assertions Nominate candidate duplicate Assertion pairs by wording and shared claims
+khepri mcp                Run the 11-tool read-only LadybugDB Model Context Protocol (MCP) oracle server
+khepri queue              list-ready, dedup-check, queue-cited, rescue-paywalled, record-processed, push-worktree, log-run
+khepri build-graph        Deterministically dry-run, check, or apply claims & Assertions to the graph (LadybugDB or Neo4j)
 khepri verify-paper       Verify a PMID / DOI / free-text query against PubMed before queueing it
 khepri fetch              Fetch metadata + full text (local PDF, PMC, Europe PMC, Unpaywall, bioRxiv)
 khepri clean-text         PDF / PMC article -> markdown, optional OCR (`uv sync --extra ocr`)
 khepri lookup-ids         Resolve a claim's taxon, cell line/type, tissue, assay, allele, ECO IDs to labels
+khepri batch-ground       Batch ontology CURIE resolution via SRI Name Resolver, Node Normalizer, and OLS4
 khepri normalize-variant  HGVS -> GRCh38 genomic + MANE Select c./p. via VariantValidator
+khepri check-review-batch Verify curator disposition coverage against an expected list of pending claim IDs
+khepri refresh-entity-names Backfill missing names in knowledge-graph/seeds/entity_names.csv
+khepri sync-authors       Sync OpenAlex author & institution credit tables for processed papers
+khepri eval-harness       A/B behavioural eval of harness text between two git refs
 khepri close-graphed-issues  Close paper issues whose claims are all accepted and in the graph (auto after live --apply)
 ```
 
