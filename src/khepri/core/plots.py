@@ -858,6 +858,7 @@ def generate_all_literature_plots(
     cfg: KhepriConfig,
     *,
     fetch_missing: bool = True,
+    literature: bool = True,
     graph: bool = True,
     scope_drift: bool = True,
     scope_drift_git_ref: str | None = None,
@@ -871,41 +872,42 @@ def generate_all_literature_plots(
       previous figure in place instead of failing the run.
     """
     summary: dict[str, Any] = {}
-    papers = load_processed_papers(repo_root)
-    if not papers:
-        summary.update({"skipped": True, "reason": "no_processed_papers"})
-    else:
-        papers = resolve_paper_access(
-            papers,
-            cache_path=repo_root / "literature" / "paper_access.csv",
-            fetch_missing=fetch_missing,
-            tool=cfg.project.slug,
-            email=cfg.project.pi_email,
-        )
-        papers = resolve_paper_fields(
-            papers,
-            cache_path=repo_root / "literature" / "paper_fields.csv",
-            fetch_missing=fetch_missing,
-            tool=cfg.project.slug,
-            email=cfg.project.pi_email,
-        )
-        label = cfg.disease.short_name
-        summary["cdf"] = plot_papers_by_year_cdf(
-            papers,
-            output_path=repo_root / "literature" / "papers_by_year_cdf.png",
-            disease_label=label,
-            milestones=cfg.disease.milestones,
-        )
-        summary["fields"] = plot_fields_cdf(
-            papers,
-            output_path=repo_root / "literature" / "papers_by_field_cdf.png",
-            disease_label=label,
-        )
-        summary["access"] = plot_access_by_year_stacked(
-            papers,
-            output_path=repo_root / "literature" / "papers_by_access_stacked.png",
-            disease_label=label,
-        )
+    if literature:
+        papers = load_processed_papers(repo_root)
+        if not papers:
+            summary.update({"skipped": True, "reason": "no_processed_papers"})
+        else:
+            papers = resolve_paper_access(
+                papers,
+                cache_path=repo_root / "literature" / "paper_access.csv",
+                fetch_missing=fetch_missing,
+                tool=cfg.project.slug,
+                email=cfg.project.pi_email,
+            )
+            papers = resolve_paper_fields(
+                papers,
+                cache_path=repo_root / "literature" / "paper_fields.csv",
+                fetch_missing=fetch_missing,
+                tool=cfg.project.slug,
+                email=cfg.project.pi_email,
+            )
+            label = cfg.disease.short_name
+            summary["cdf"] = plot_papers_by_year_cdf(
+                papers,
+                output_path=repo_root / "literature" / "papers_by_year_cdf.png",
+                disease_label=label,
+                milestones=cfg.disease.milestones,
+            )
+            summary["fields"] = plot_fields_cdf(
+                papers,
+                output_path=repo_root / "literature" / "papers_by_field_cdf.png",
+                disease_label=label,
+            )
+            summary["access"] = plot_access_by_year_stacked(
+                papers,
+                output_path=repo_root / "literature" / "papers_by_access_stacked.png",
+                disease_label=label,
+            )
 
     if graph:
         from khepri.core.graph_plots import generate_graph_overview_figures

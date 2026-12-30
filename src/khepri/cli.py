@@ -321,9 +321,13 @@ def _cmd_stats(ns: argparse.Namespace) -> int:
 def _cmd_plots(ns: argparse.Namespace) -> int:
     root = _resolve_root(ns.repo_root)
     cfg = load_config(root)
+    only = getattr(ns, "only", "all") or "all"
+    run_lit = only in ("all", "literature")
+    run_graph = (only in ("all", "graph")) and not ns.no_graph
+    run_scope = (only in ("all", "scope-drift")) and not ns.no_scope_drift
     summary = generate_all_literature_plots(
-        root, cfg, fetch_missing=not ns.no_fetch, graph=not ns.no_graph,
-        scope_drift=not ns.no_scope_drift, scope_drift_git_ref=ns.git_ref,
+        root, cfg, fetch_missing=not ns.no_fetch, literature=run_lit, graph=run_graph,
+        scope_drift=run_scope, scope_drift_git_ref=ns.git_ref,
     )
     print(json.dumps(summary, indent=2))
     err = (summary.get("scope_drift") or {}).get("error") if isinstance(summary.get("scope_drift"), dict) else None
@@ -657,6 +661,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_plots.add_argument("--no-fetch", action="store_true")
     p_plots.add_argument("--no-graph", action="store_true", help="skip the graph overview figures")
     p_plots.add_argument("--no-scope-drift", action="store_true", help="skip the scope-drift figure")
+    p_plots.add_argument("--only", choices=["all", "literature", "graph", "scope-drift"], default="all",
+                         help="run only one plot subset (enables parallel execution in CI)")
     p_plots.add_argument("--git-ref", default=None, help="scope drift: read claims/accepted from this git ref")
     p_plots.set_defaults(func=_cmd_plots)
 

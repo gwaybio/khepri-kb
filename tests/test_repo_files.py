@@ -214,10 +214,15 @@ def test_update_stats_concurrency_retry_loop_and_commands() -> None:
     assert wf["concurrency"] == {"group": "update-stats", "cancel-in-progress": False}
     job = wf["jobs"]["update-stats"]
     assert job["permissions"]["contents"] == "write"
+    par = _step(job, "Generate plots and refresh entity names in parallel")["run"]
+    for needle in ("uv run --no-sync khepri refresh-entity-names --apply --csv /tmp/stats_stage/entity_names.csv",
+                   "uv run --no-sync khepri plots --only literature",
+                   "uv run --no-sync khepri plots --only graph",
+                   "uv run --no-sync khepri plots --only scope-drift"):
+        assert needle in par, needle
     run = _step(job, "Update stats and push with retry")["run"]
     for needle in ("git fetch origin main", "git reset --hard origin/main", "git push origin HEAD:main",
-                   "uv run khepri refresh-entity-names --apply", "uv run khepri stats",
-                   "uv run --extra docs khepri plots", "max_attempts=5", cfg.coauthor_trailer,
+                   "uv run --no-sync khepri stats", "max_attempts=5", cfg.coauthor_trailer,
                    cfg.agent("statistician").git_email(cfg.project.bot_domain)):
         assert needle in run, needle
     for p in rf.STATS_OUTPUT_PATHS:
