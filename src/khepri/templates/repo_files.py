@@ -710,6 +710,71 @@ jobs:
             uv sync --extra docs
           fi
 
+      - name: Generate plots and refresh entity names in parallel
+        if: ${{ !inputs.fast_stats_only }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          rm -rf /tmp/stats_stage /tmp/stats_logs
+          mkdir -p /tmp/stats_stage /tmp/stats_logs
+          : > /tmp/update_stats.out
+
+          # Copy entity_names.csv into staging so refresh-entity-names never races with graph plots
+          if [ -f knowledge-graph/seeds/entity_names.csv ]; then
+            cp knowledge-graph/seeds/entity_names.csv /tmp/stats_stage/entity_names.csv
+          fi
+
+          # 1. Entity name backfill (non-fatal on transient external API failure)
+          (
+            uv run --no-sync khepri refresh-entity-names --apply --csv /tmp/stats_stage/entity_names.csv
+          ) > /tmp/stats_logs/entity_names.log 2>&1 &
+          pid_names=$!
+
+          # 2. Literature corpus figures + CSV caches
+          (
+            uv run --no-sync khepri plots --only literature
+          ) > /tmp/stats_logs/lit_plots.log 2>&1 &
+          pid_lit=$!
+
+          # 3. Knowledge graph overview figures (hairball + composition)
+          (
+            uv run --no-sync khepri plots --only graph
+          ) > /tmp/stats_logs/graph_plots.log 2>&1 &
+          pid_graph=$!
+
+          # 4. Scope drift figure (non-fatal on transient NCBI/GitHub outage)
+          (
+            uv run --no-sync khepri plots --only scope-drift
+          ) > /tmp/stats_logs/scope_drift.log 2>&1 &
+          pid_scope=$!
+
+          rc_names=0; wait "$pid_names" || rc_names=$?
+          rc_lit=0;   wait "$pid_lit"   || rc_lit=$?
+          rc_graph=0; wait "$pid_graph" || rc_graph=$?
+          rc_scope=0; wait "$pid_scope" || rc_scope=$?
+
+          for label_log in "refresh-entity-names:$rc_names:entity_names.log" "plots-literature:$rc_lit:lit_plots.log" "plots-graph:$rc_graph:graph_plots.log" "plots-scope-drift:$rc_scope:scope_drift.log"; do
+            IFS=: read -r lbl rc lf <<< "$label_log"
+            echo "=== ${lbl} (exit=${rc}) ===" | tee -a /tmp/update_stats.out
+            cat "/tmp/stats_logs/${lf}" | tee -a /tmp/update_stats.out
+            if [ "$rc" -ne 0 ]; then
+              echo "::warning::${lbl} failed transiently (exit=${rc}); keeping existing outputs where applicable."
+            fi
+          done
+
+          if [ "$rc_names" -ne 0 ]; then
+            rm -f /tmp/stats_stage/entity_names.csv
+          fi
+
+          # Snapshot generated figures/caches into /tmp/stats_stage so push retries never recompute them
+          for p in docs/graph_hairball.png docs/graph_composition.png docs/scope_drift.png literature/papers_by_year_cdf.png literature/papers_by_field_cdf.png literature/papers_by_access_stacked.png literature/paper_access.csv literature/paper_fields.csv; do
+            if [ -f "$p" ]; then
+              mkdir -p "/tmp/stats_stage/$(dirname "$p")"
+              cp "$p" "/tmp/stats_stage/$p"
+            fi
+          done
+
       - name: Update stats and push with retry
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -725,14 +790,19 @@ jobs:
             fi
 
             if [ "${{ inputs.fast_stats_only }}" != "true" ]; then
-              uv run khepri refresh-entity-names --apply | tee /tmp/update_stats.out \\
-                || echo "::warning::refresh-entity-names failed transiently; keeping the existing entity_names.csv."
+              if [ -f /tmp/stats_stage/entity_names.csv ]; then
+                mkdir -p knowledge-graph/seeds
+                cp /tmp/stats_stage/entity_names.csv knowledge-graph/seeds/entity_names.csv
+              fi
+              for p in docs/graph_hairball.png docs/graph_composition.png docs/scope_drift.png literature/papers_by_year_cdf.png literature/papers_by_field_cdf.png literature/papers_by_access_stacked.png literature/paper_access.csv literature/paper_fields.csv; do
+                if [ -f "/tmp/stats_stage/$p" ]; then
+                  mkdir -p "$(dirname "$p")"
+                  cp "/tmp/stats_stage/$p" "$p"
+                fi
+              done
             fi
-            uv run khepri stats | tee -a /tmp/update_stats.out
-            if [ "${{ inputs.fast_stats_only }}" != "true" ]; then
-              uv run --extra docs khepri plots | tee -a /tmp/update_stats.out \\
-                || echo "::warning::khepri plots failed transiently (e.g. an NCBI E-utilities outage); committing the stats update only."
-            fi
+
+            uv run --no-sync khepri stats | tee -a /tmp/update_stats.out
 
             for p in <<paths>>; do
               if [ -e "$p" ]; then git add -- "$p"; fi
