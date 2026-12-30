@@ -131,12 +131,13 @@ def test_assertion_lifecycle_validation_and_ladybug_compilation(tmp_path: Path) 
     rejected_path = reject_assertion(pending2.stem, reason="Duplicate of A0001", repo_root=repo)
     assert rejected_path == repo / "assertions" / "rejected" / "AR0001.json"
 
-    # Stats update
+    # Stats update (two-tier Questions & Assertions + Verdicts)
     astats = collect_assertion_stats(repo)
-    assert astats["accepted"] == 1 and astats["established"] == 1 and astats["pending"] == 0
+    assert astats["accepted"] == 1 and astats["established"] == 1 and astats["pending"] == 0 and astats["rejected"] == 1
     update_repo_stats(repo, fetch=False)
     readme = (repo / "README.md").read_text(encoding="utf-8")
-    assert "| 1 | 1 | 0 | 0 | 0 | 0 | 0 |" in readme
+    assert "| 0 | 0 (0 / 0) | 1 | 0 | 1 |" in readme
+    assert "| 1 | 0 | 0 | 0 | 0 | 1 |" in readme
 
     # LadybugDB compilation includes Assertion nodes & CITES_CLAIM edges
     lb = require_ladybug()
@@ -166,3 +167,23 @@ def test_review_batch_coverage_and_curator_check() -> None:
         },
     )
     assert unsettled == [] and problem is None
+
+
+def test_update_stats_workflow_bash_syntax_and_coauthor_continuation(tmp_path: Path) -> None:
+    """Guard against missing line-continuation backslashes in update-stats.yml (regression)."""
+    import subprocess
+    import yaml
+
+    repo = _init_repo(tmp_path / "tsc-kb")
+    wf = yaml.safe_load((repo / ".github" / "workflows" / "update-stats.yml").read_text(encoding="utf-8"))
+    for step in wf["jobs"]["update-stats"]["steps"]:
+        script = step.get("run")
+        if script:
+            # Strip GitHub expressions before checking shell syntax with bash -n
+            cleaned = script.replace("${{ inputs.fast_stats_only }}", "false")
+            res = subprocess.run(["bash", "-n"], input=cleaned, text=True, capture_output=True, check=False)
+            assert res.returncode == 0, f"Invalid bash in step {step.get('name')}: {res.stderr}"
+            if "git commit" in script:
+                assert '-m "chore(stats): update knowledge base progress $(date -u +%Y-%m-%d)" \\' in script
+                assert '-m "Co-authored-by: Jane Doe <jane@example.org>"' in script
+

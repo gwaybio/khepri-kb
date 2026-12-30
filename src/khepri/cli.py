@@ -822,6 +822,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_au = sub.add_parser("sync-authors", help="Sync OpenAlex author & institution credit tables for processed papers.", add_help=False)
     p_au.add_argument("args", nargs=argparse.REMAINDER)
     p_au.set_defaults(func=_passthrough(_PASSTHROUGH["sync-authors"]))
+    p_st = sub.add_parser("check-staleness", help="Detect accepted Assertions with new matching claims since their corpus_commit.", add_help=False)
+    p_st.add_argument("args", nargs=argparse.REMAINDER)
+    p_st.set_defaults(func=_passthrough(_PASSTHROUGH["check-staleness"]))
 
     # close-graphed-issues
     p_cg = sub.add_parser("close-graphed-issues", help="Close paper issues whose claims are all accepted and in the graph (dry run by default).")
@@ -846,6 +849,7 @@ _PASSTHROUGH = {
     "check-review-batch": "khepri.core.review_batch",
     "batch-ground": "khepri.core.batch_ground",
     "sync-authors": "khepri.core.authors",
+    "check-staleness": "khepri.core.assertion_staleness",
 }
 
 

@@ -41,6 +41,8 @@ dev = [
 docs = [
     "matplotlib>=3.9",
     "numpy>=2.0",
+    "networkx>=3.0",
+    "scipy>=1.13",
 ]
 literature = [
     "matplotlib>=3.9",
@@ -200,9 +202,17 @@ GitHub issues, isolated git worktrees, and CI validators as a formal engineering
 ### Assertions
 
 <!-- ASSERTION_STATS_START -->
-| ✅ Accepted Assertions | 🏛️ Established | 👍 Supported | ⚖️ Conflicting | 🚫 Refuted | 🔍 Insufficient | ⏳ Pending |
-|:----------------------:|:--------------:|:------------:|:--------------:|:----------:|:---------------:|:----------:|
-| 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+#### Questions & Assertions
+
+| 📚 Papers Mined | ❓ Questions (ready / raw) | ✅ Accepted Assertions | ⏳ Pending Assertions | 🚫 Rejected Assertions |
+|:---------------:|:--------------------------:|:----------------------:|:---------------------:|:----------------------:|
+| 0 | 0 (0 / 0) | 0 | 0 | 0 |
+
+#### Assertion Verdicts
+
+| ✅ Established | 📈 Supported | ⚖️ Conflicting | ❌ Refuted | 🔍 Insufficient (Gaps) | 📊 Total |
+|:--------------:|:------------:|:--------------:|:----------:|:----------------------:|:--------:|
+| 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- ASSERTION_STATS_END -->
 
 ## Knowledge Graph
@@ -642,7 +652,7 @@ def render_workflow_update_stats(cfg: KhepriConfig | None = None) -> str:
         stat = cfg.agent("statistician")
         git_name = stat.git_name(cfg.project.slug)
         git_email = stat.git_email(cfg.project.bot_domain)
-        trailer = f'\n              -m "{cfg.coauthor_trailer}"'
+        trailer = f' \\\n              -m "{cfg.coauthor_trailer}"'
     else:
         git_name = "github-actions[bot]"
         git_email = "41898282+github-actions[bot]@users.noreply.github.com"
@@ -665,6 +675,12 @@ on:
   schedule:
     - cron: '0 3 * * *'   # 03:00 UTC daily
   workflow_dispatch:
+    inputs:
+      fast_stats_only:
+        description: "Skip slow plots/API refreshes and only update README tables + claims/provenance.csv"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: update-stats
@@ -687,7 +703,12 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --extra docs
+        run: |
+          if [ "${{ inputs.fast_stats_only }}" = "true" ]; then
+            uv sync
+          else
+            uv sync --extra docs
+          fi
 
       - name: Update stats and push with retry
         env:
@@ -703,11 +724,15 @@ jobs:
               git reset --hard origin/main
             fi
 
-            uv run khepri refresh-entity-names --apply | tee /tmp/update_stats.out \\
-              || echo "::warning::refresh-entity-names failed transiently; keeping the existing entity_names.csv."
+            if [ "${{ inputs.fast_stats_only }}" != "true" ]; then
+              uv run khepri refresh-entity-names --apply | tee /tmp/update_stats.out \\
+                || echo "::warning::refresh-entity-names failed transiently; keeping the existing entity_names.csv."
+            fi
             uv run khepri stats | tee -a /tmp/update_stats.out
-            uv run --extra docs khepri plots | tee -a /tmp/update_stats.out \\
-              || echo "::warning::khepri plots failed transiently (e.g. an NCBI E-utilities outage); committing the stats update only."
+            if [ "${{ inputs.fast_stats_only }}" != "true" ]; then
+              uv run --extra docs khepri plots | tee -a /tmp/update_stats.out \\
+                || echo "::warning::khepri plots failed transiently (e.g. an NCBI E-utilities outage); committing the stats update only."
+            fi
 
             for p in <<paths>>; do
               if [ -e "$p" ]; then git add -- "$p"; fi
