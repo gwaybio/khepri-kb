@@ -201,6 +201,7 @@ def _cmd_seed(ns: argparse.Namespace) -> int:
         cfg=cfg,
         max_new=ns.max_new,
         oa_only=ns.oa_only,
+        require_in_scope=ns.scope_check,
         dry_run=ns.dry_run,
         issues=issues,
         fetch=not ns.no_fetch,
@@ -418,6 +419,7 @@ def _cmd_queue(ns: argparse.Namespace) -> int:
             source_issue=ns.source_issue,
             max_new=ns.max_new,
             oa_only=ns.oa_only,
+            require_in_scope=ns.scope_check,
             dry_run=ns.dry_run,
             issues=issues,
             fetch=not ns.no_fetch,
@@ -630,6 +632,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed.add_argument("--pmids", nargs="*", help="PMIDs to seed (defaults to disease.seed_pmids in khepri.yaml).")
     p_seed.add_argument("--max-new", type=int, default=25)
     p_seed.add_argument("--oa-only", action="store_true")
+    p_seed.add_argument("--scope-check", action="store_true", help="skip papers classified as flagged_drift by disease.scope_drift")
     p_seed.add_argument("--dry-run", action="store_true")
     p_seed.add_argument("--offline", action="store_true")
     p_seed.add_argument("--no-fetch", action="store_true")
@@ -712,6 +715,7 @@ def build_parser() -> argparse.ArgumentParser:
     qq.add_argument("--source-issue", type=int)
     qq.add_argument("--max-new", type=int, default=25)
     qq.add_argument("--oa-only", action="store_true")
+    qq.add_argument("--scope-check", action="store_true", help="skip papers classified as flagged_drift by disease.scope_drift")
     qq.add_argument("--dry-run", action="store_true")
     qq.add_argument("--issues-json", type=Path)
     qq.add_argument("--no-fetch", action="store_true")

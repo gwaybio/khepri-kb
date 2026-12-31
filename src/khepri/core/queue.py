@@ -566,6 +566,7 @@ def queue_cited_pmids(
     source_issue: int | None = None,
     max_new: int = 25,
     oa_only: bool = False,
+    require_in_scope: bool = False,
     dry_run: bool = False,
     issues: list[dict[str, Any]] | None = None,
     verifier: Callable[[str], dict[str, Any]] | None = None,
@@ -588,6 +589,12 @@ def queue_cited_pmids(
     created: list[dict[str, Any]] = []
     skipped_errors: list[dict[str, Any]] = []
     skipped_non_oa: list[str] = []
+    skipped_out_of_scope: list[dict[str, str]] = []
+    scope_vocab = None
+    if require_in_scope and (cfg.disease.scope_drift.core_mesh or cfg.disease.scope_drift.core_keywords):
+        from khepri.core.scope_drift import ScopeVocabulary
+
+        scope_vocab = ScopeVocabulary.from_scope_config(cfg.disease.scope_drift)
 
     for pmid in dedup["new"]:
         if len(created) >= max_new:
@@ -610,6 +617,20 @@ def queue_cited_pmids(
         if oa_only and not (meta.get("pmcid") or meta.get("unpaywall_pdf_url")):
             skipped_non_oa.append(pmid)
             continue
+        if scope_vocab is not None:
+            from khepri.core.scope_drift import PaperMeta, classify_paper
+
+            pm = PaperMeta(
+                pmid=pmid,
+                title=str(meta.get("title") or ""),
+                abstract=str(meta.get("abstract") or ""),
+                mesh_descriptors=tuple(meta.get("mesh_descriptors") or ()),
+                keywords=tuple(meta.get("keywords") or ()),
+            )
+            cat, reason = classify_paper(pm, scope_vocab)
+            if cat == "flagged_drift":
+                skipped_out_of_scope.append({"pmid": pmid, "reason": reason})
+                continue
 
         issue_title, body, access_tag = format_extractor_issue(
             meta, cfg=cfg, source_issue=source_issue
@@ -655,6 +676,7 @@ def queue_cited_pmids(
         "duplicates": dedup["duplicates"],
         "created": created,
         "skipped_non_oa": skipped_non_oa,
+        "skipped_out_of_scope": skipped_out_of_scope,
         "skipped_errors": skipped_errors,
     }
 
