@@ -187,3 +187,40 @@ def test_update_stats_workflow_bash_syntax_and_coauthor_continuation(tmp_path: P
                 assert '-m "chore(stats): update knowledge base progress $(date -u +%Y-%m-%d)" \\' in script
                 assert '-m "Co-authored-by: Jane Doe <jane@example.org>"' in script
 
+
+def test_queue_cited_handles_empty_stdout_and_rate_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """queue_cited_pmids must not raise IndexError when gh returns empty stdout or rate-limit errors."""
+    import subprocess
+    from khepri.config import load_config
+    from khepri.core.queue import queue_cited_pmids
+
+    repo = _init_repo(tmp_path / "tsc-kb")
+    cfg = load_config(repo)
+    calls: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:3] != ["gh", "issue", "create"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+        calls.append(cmd[4])  # title
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="You have exceeded a secondary rate limit")
+
+    monkeypatch.setattr("khepri.core.queue.subprocess.run", fake_run)
+    res = queue_cited_pmids(
+        ["11111111", "22222222", "33333333"],
+        repo_root=repo,
+        cfg=cfg,
+        issues=[],
+        fetch=False,
+        sleep_seconds=0.0,
+        verifier=lambda p: {"pmid": p, "title": f"Paper {p}", "authors": "Smith A", "year": 2024, "journal": "Test", "pmcid": f"PMC{p}"},
+    )
+    assert res["created"] == []
+    assert len(res["skipped_errors"]) == 2
+    assert "empty stdout" in res["skipped_errors"][0]["error"]
+    assert "secondary rate limit" in res["skipped_errors"][1]["error"]
+    # Stopped after hitting secondary rate limit instead of trying the 3rd PMID
+    assert len(calls) == 2
+
+

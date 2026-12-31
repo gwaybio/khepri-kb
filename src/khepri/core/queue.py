@@ -634,9 +634,16 @@ def queue_cited_pmids(
                 cwd=repo_root,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
             )
-            url = res.stdout.strip().splitlines()[-1]
+            lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+            if res.returncode != 0 or not lines:
+                err_msg = (res.stderr or res.stdout or "").strip() or f"gh issue create exited {res.returncode} with empty stdout"
+                skipped_errors.append({"pmid": pmid, "error": err_msg})
+                if "secondary rate limit" in err_msg.lower() or "rate limit" in err_msg.lower():
+                    break
+                continue
+            url = lines[-1]
             created.append({"pmid": pmid, "access": access_tag, "title": issue_title, "url": url})
         finally:
             Path(tf_path).unlink(missing_ok=True)
