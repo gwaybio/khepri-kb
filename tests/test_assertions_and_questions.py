@@ -224,3 +224,33 @@ def test_queue_cited_handles_empty_stdout_and_rate_limit(tmp_path: Path, monkeyp
     assert len(calls) == 2
 
 
+def test_queue_cited_scope_check_filters_flagged_drift(tmp_path: Path) -> None:
+    """require_in_scope=True skips papers classified as flagged_drift before opening issues."""
+    from khepri.config import ScopeDriftConfig, load_config, save_config
+    from khepri.core.queue import queue_cited_pmids
+
+    repo = _init_repo(tmp_path / "tsc-kb")
+    cfg = load_config(repo)
+    cfg.disease.scope_drift = ScopeDriftConfig(core_keywords=["tuberous sclerosis", "TSC1", "TSC2"])
+    save_config(cfg, repo / "khepri.yaml")
+
+    titles = {
+        "11111111": "Everolimus reduces SEGA volume in tuberous sclerosis complex",
+        "22222222": "Essential roles of snap-29 in C. elegans organellar trafficking",
+    }
+    res = queue_cited_pmids(
+        ["11111111", "22222222"],
+        repo_root=repo,
+        cfg=cfg,
+        issues=[],
+        fetch=False,
+        dry_run=True,
+        require_in_scope=True,
+        sleep_seconds=0.0,
+        verifier=lambda p: {"pmid": p, "title": titles[p], "authors": "Smith A", "year": 2024, "journal": "Test", "pmcid": f"PMC{p}"},
+    )
+    assert [c["pmid"] for c in res["created"]] == ["11111111"]
+    assert [s["pmid"] for s in res["skipped_out_of_scope"]] == ["22222222"]
+
+
+
