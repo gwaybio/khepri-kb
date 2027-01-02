@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from khepri.config import KhepriConfig
 
 _PMID_RE = re.compile(r"PMID[:\s]*(\d{6,9})", re.IGNORECASE)
 _BARE_PMID_RE = re.compile(r"(\d{6,9})")
+_RATE_LIMIT_RE = re.compile(r"rate limit|secondary rate|http 403|http 429|abuse detection", re.IGNORECASE)
 
 
 def _norm_pmid(val: object) -> str | None:
@@ -96,6 +98,16 @@ def close_issue(number: int, comment: str, root: Path) -> None:
     )
 
 
+def _is_rate_limit_error(exc: Exception) -> bool:
+    parts = [str(exc)]
+    if isinstance(exc, subprocess.CalledProcessError):
+        if exc.stderr:
+            parts.append(str(exc.stderr))
+        if exc.stdout:
+            parts.append(str(exc.stdout))
+    return bool(_RATE_LIMIT_RE.search(" ".join(parts)))
+
+
 def close_graphed_issues(
     root: Path,
     cfg: KhepriConfig,
@@ -104,10 +116,18 @@ def close_graphed_issues(
     apply: bool = False,
     commit_sha: str | None = None,
     open_issues: list[dict[str, Any]] | None = None,
+    limit: int = 10000,
+    max_close: int = 0,
+    delay: float = 0.0,
 ) -> dict[str, Any]:
-    """Find and (with ``apply``) close extractor paper issues whose claims are all accepted and graphed."""
+    """Find and (with ``apply``) close extractor paper issues whose claims are all accepted and graphed.
+
+    When ``max_close > 0``, at most that many eligible issues are closed in one run so nightly jobs
+    drain large backlogs politely without hitting GitHub secondary rate limits. If a rate limit is
+    encountered mid-run, iteration stops early with ``rate_limited=True``.
+    """
     accepted, pending = scan_claim_pmids(root)
-    issues = open_issues if open_issues is not None else fetch_open_issues(root)
+    issues = open_issues if open_issues is not None else fetch_open_issues(root, limit=limit)
     closable = select_closable_issues(
         issues, accepted, pending, tag=cfg.agent("extractor").tag, built_pmids=built_pmids
     )
@@ -115,8 +135,10 @@ def close_graphed_issues(
     builder = cfg.agent("graph_builder").name
     closed: list[int] = []
     errors: list[dict[str, Any]] = []
+    rate_limited = False
+    target = closable[:max_close] if (apply and max_close > 0) else closable
     if apply:
-        for item in closable:
+        for idx, item in enumerate(target):
             comment = (
                 f"[{builder}] STATUS: CLOSED — All {item['accepted_count']} accepted claim(s) for "
                 f"PMID:{item['pmid']} are now in the live knowledge graph (commit {sha})."
@@ -125,13 +147,23 @@ def close_graphed_issues(
                 close_issue(item["number"], comment, root)
                 closed.append(item["number"])
             except Exception as exc:  # noqa: BLE001 - report and continue with the next issue
-                errors.append({"number": item["number"], "pmid": item["pmid"], "error": str(exc)})
+                detail = str(exc)
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                    detail = exc.stderr.strip() or detail
+                errors.append({"number": item["number"], "pmid": item["pmid"], "error": detail})
+                if _is_rate_limit_error(exc):
+                    rate_limited = True
+                    break
+            if delay > 0 and idx + 1 < len(target):
+                time.sleep(delay)
     return {
         "mode": "apply" if apply else "dry_run",
         "commit_sha": sha,
         "eligible": len(closable),
         "closed_count": len(closed),
+        "remaining_eligible": max(0, len(closable) - len(closed)),
         "closed_issues": closed,
         "errors": errors,
+        "rate_limited": rate_limited,
         "candidates": closable,
     }

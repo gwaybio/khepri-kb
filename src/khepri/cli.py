@@ -562,9 +562,16 @@ def _cmd_close_graphed_issues(ns: argparse.Namespace) -> int:
     from khepri.core.issues import close_graphed_issues
 
     root = _resolve_root(ns.repo_root)
-    res = close_graphed_issues(root, load_config(root), apply=ns.apply)
+    res = close_graphed_issues(
+        root,
+        load_config(root),
+        apply=ns.apply,
+        limit=ns.limit,
+        max_close=ns.max_close,
+        delay=ns.delay,
+    )
     print(json.dumps(res, indent=2))
-    return 1 if res["errors"] else 0
+    return 1 if (res["errors"] or res["rate_limited"]) else 0
 
 
 def _passthrough(module: str):
@@ -839,6 +846,9 @@ def build_parser() -> argparse.ArgumentParser:
     # close-graphed-issues
     p_cg = sub.add_parser("close-graphed-issues", help="Close paper issues whose claims are all accepted and in the graph (dry run by default).")
     p_cg.add_argument("--apply", action="store_true")
+    p_cg.add_argument("--limit", type=int, default=10000, help="Max open GitHub issues to scan (default: 10000)")
+    p_cg.add_argument("--max-close", type=int, default=0, help="Max eligible issues to close in one run (0 = unlimited)")
+    p_cg.add_argument("--delay", type=float, default=0.0, help="Seconds to sleep between issue closures (default: 0.0)")
     p_cg.add_argument("--repo-root", type=Path, default=None)
     p_cg.set_defaults(func=_cmd_close_graphed_issues)
 

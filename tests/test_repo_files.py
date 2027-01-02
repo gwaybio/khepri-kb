@@ -248,6 +248,11 @@ def test_daily_health(backend: str) -> None:
     assert "uv run khepri validate" in text
     assert ("--backend neo4j --apply" in text) == (backend != "ladybug")
     assert ("--backend ladybug" in text) == (backend != "neo4j")
+    cg = wf["jobs"]["close-graphed-issues"]
+    assert cg["needs"] == "health"
+    assert cg["permissions"]["issues"] == "write"
+    assert "khepri close-graphed-issues" in text
+    assert "--max-close 250 --delay 1.5" in text
 
 
 def test_pr_agent_secrets_by_name_only() -> None:

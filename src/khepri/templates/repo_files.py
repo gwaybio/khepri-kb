@@ -1132,12 +1132,14 @@ def render_workflow_daily_health(cfg: KhepriConfig | None = None) -> str:
         graph_steps += "\n" + _NEO4J_BUILD_STEPS
     if "ladybug" in backends:
         graph_steps += "\n      - name: LadybugDB full-corpus build + determinism check\n        run: |\n" + _LADYBUG_BUILD_RUN
+    extractor_tag = cfg.agent("extractor").tag if cfg is not None else "EXTRACTOR"
     return _fill(
         DAILY_HEALTH_TEMPLATE,
         env=env,
         neo4j_start=("\n" + _NEO4J_START_STEPS) if "neo4j" in backends else "",
         graph_steps=graph_steps,
         backends=", ".join(backends),
+        extractor_tag=extractor_tag,
     )
 
 
@@ -1206,6 +1208,97 @@ jobs:
             echo "| Claim validation | ${VALIDATION} |"
             echo "| Run | ${RUN_URL} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  close-graphed-issues:
+    name: Close graphed [<<extractor_tag>>] issues
+    needs: health
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Close graphed [<<extractor_tag>>] issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Drains up to 250 eligible graphed paper issues per nightly run with polite pacing.
+          # If GitHub's secondary rate limit triggers (rate_limited=True), log the summary and
+          # exit 0 so daily health does not page spuriously; remaining issues drain next night.
+          set +e
+          uv run khepri close-graphed-issues \\
+            --apply --limit 5000 --max-close 250 --delay 1.5 \\
+            > /tmp/close_graphed_issues.json
+          rc=$?
+          set -e
+
+          uv run python - "$rc" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          rc = int(sys.argv[1])
+          out_path = Path("/tmp/close_graphed_issues.json")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          try:
+              data = json.loads(out_path.read_text(encoding="utf-8"))
+          except Exception as exc:
+              print(f"ERROR: failed to parse close_graphed_issues JSON output (rc={rc}): {exc}", file=sys.stderr)
+              if out_path.exists():
+                  print(out_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+              sys.exit(rc or 1)
+
+          eligible = data.get("eligible", 0)
+          closed = data.get("closed_count", 0)
+          remaining = data.get("remaining_eligible", max(0, eligible - closed))
+          errors = data.get("errors", [])
+          rate_limited = bool(data.get("rate_limited", False))
+
+          print(
+              f"close_graphed_issues ({data.get('mode', 'apply')}): "
+              f"eligible={eligible}, closed={closed}, remaining={remaining}, "
+              f"errors={len(errors)}, rate_limited={rate_limited}"
+          )
+          for err in errors:
+              print(f"  ERROR #{err.get('number')} (PMID:{err.get('pmid')}): {err.get('error')}", file=sys.stderr)
+
+          if summary_path:
+              lines = [
+                  "## Close Graphed [<<extractor_tag>>] Issues",
+                  "",
+                  "| Metric | Value |",
+                  "|--------|-------|",
+                  f"| Eligible | {eligible} |",
+                  f"| Closed | {closed} |",
+                  f"| Remaining eligible | {remaining} |",
+                  f"| Errors | {len(errors)} |",
+                  f"| Rate limited | {rate_limited} |",
+                  "",
+              ]
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\\n".join(lines))
+
+          if rc != 0:
+              if rate_limited:
+                  print(
+                      "::notice::GitHub secondary rate limit reached while closing graphed issues; "
+                      f"closed={closed}, remaining_eligible={remaining} will drain on the next nightly run."
+                  )
+                  sys.exit(0)
+              sys.exit(rc)
+          PY
 """
 
 

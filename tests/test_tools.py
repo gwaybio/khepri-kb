@@ -206,7 +206,40 @@ def test_close_graphed_issues_comments_as_graph_builder(tmp_path: Path, monkeypa
         open_issues=[{"number": 7, "title": "[EXTRACTOR] Read: X — PMID:1234567 — OA"}],
     )
     assert res["closed_issues"] == [7]
+    assert res["remaining_eligible"] == 0
+    assert res["rate_limited"] is False
     assert closed[0][1].startswith("[Graph Builder] STATUS: CLOSED") and "@" not in closed[0][1]
+
+
+def test_close_graphed_issues_max_close_and_rate_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _init(tmp_path / "r")
+    for idx, pmid in enumerate(("1111111", "2222222", "3333333"), 1):
+        (repo / "claims" / "accepted" / f"C000{idx}.json").write_text(json.dumps({"source_pmid": f"PMID:{pmid}"}))
+    open_issues = [
+        {"number": 10, "title": "[EXTRACTOR] Read: A — PMID:1111111 — OA"},
+        {"number": 11, "title": "[EXTRACTOR] Read: B — PMID:2222222 — OA"},
+        {"number": 12, "title": "[EXTRACTOR] Read: C — PMID:3333333 — OA"},
+    ]
+    closed: list[int] = []
+    monkeypatch.setattr("khepri.core.issues.close_issue", lambda n, c, root: closed.append(n))
+    res = close_graphed_issues(repo, load_config(repo), apply=True, commit_sha="abc1234", open_issues=open_issues, max_close=2)
+    assert res["eligible"] == 3
+    assert res["closed_issues"] == [10, 11]
+    assert res["remaining_eligible"] == 1
+    assert res["rate_limited"] is False
+
+    def _boom(n: int, c: str, root: Path) -> None:
+        if n == 11:
+            raise RuntimeError("HTTP 403: You have exceeded a secondary rate limit")
+        closed.append(n)
+
+    closed.clear()
+    monkeypatch.setattr("khepri.core.issues.close_issue", _boom)
+    res2 = close_graphed_issues(repo, load_config(repo), apply=True, commit_sha="abc1234", open_issues=open_issues)
+    assert res2["closed_issues"] == [10]
+    assert res2["rate_limited"] is True
+    assert res2["remaining_eligible"] == 2
+    assert len(res2["errors"]) == 1
 
 
 # --- harness checks -------------------------------------------------------------------------------
